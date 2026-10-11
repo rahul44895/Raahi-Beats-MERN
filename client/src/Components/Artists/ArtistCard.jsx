@@ -2,6 +2,9 @@ import React from "react";
 import { Link } from "react-router-dom";
 import { LazyLoadImage } from "react-lazy-load-image-component";
 import "react-lazy-load-image-component/src/effects/blur.css";
+// Also rendered by SearchPage, which is a separate lazy chunk from Artists.jsx -
+// the card must bring its own styles rather than rely on Artists having loaded.
+import "./artistStyle.css";
 
 // Hoisted so it's a stable reference across renders/cards instead of a fresh
 // object per card per render, which would defeat the React.memo below.

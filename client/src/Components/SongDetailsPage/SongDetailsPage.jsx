@@ -8,6 +8,10 @@ import noArtistImage from "../../assets/images/miscellaneous/no-artist-image.jpg
 import useNavbarHeight from "../../hooks/useNavbarHeight";
 import { LazyLoadImage } from "react-lazy-load-image-component";
 import "react-lazy-load-image-component/src/effects/blur.css";
+// This page reuses the artist page's and queue's classes. Since routes are lazy-loaded,
+// that CSS only ships with their chunks, so it has to be imported here explicitly.
+import "../Artists/ParticularPageStyle.css";
+import "../Queue/QueueStyle.css";
 
 const LAZY_IMAGE_WRAPPER_PROPS = { style: { transitionDelay: "0.5s" } };
 

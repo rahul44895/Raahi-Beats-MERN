@@ -5,6 +5,8 @@ import { IoIosPlayCircle } from "react-icons/io";
 import SongCardMedium from "../Home/Sections/SongCardMedium";
 import { AudioContext } from "../../Context/Audio/AudioState";
 import useNavbarHeight from "../../hooks/useNavbarHeight";
+// Shares `mainPagePlaylistContainer` with PlaylistMain, which is a separate lazy chunk.
+import "./PlaylistMainStyle.css";
 
 export default function PlaylistDetails() {
   const navbarHeight = useNavbarHeight();

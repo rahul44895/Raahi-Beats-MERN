@@ -7,6 +7,8 @@ import { IoArrowBackOutline } from "react-icons/io5";
 import { LazyLoadImage } from "react-lazy-load-image-component";
 import "react-lazy-load-image-component/src/effects/blur.css";
 import "./PlaylistDialogueStyle.css";
+// Reuses the queue-item classes; Queue is lazy-loaded, so its CSS isn't guaranteed to be present.
+import "../Queue/QueueStyle.css";
 
 const LAZY_IMAGE_WRAPPER_PROPS = { style: { transitionDelay: "0.5s" } };
 

@@ -9,6 +9,8 @@ import noArtistImage from "../../assets/images/miscellaneous/no-artist-image.jpg
 import useNavbarHeight from "../../hooks/useNavbarHeight";
 import { LazyLoadImage } from "react-lazy-load-image-component";
 import "react-lazy-load-image-component/src/effects/blur.css";
+// For `queue-playing-image` - Queue is lazy-loaded, so its CSS isn't guaranteed to be present.
+import "../Queue/QueueStyle.css";
 
 const LAZY_IMAGE_WRAPPER_PROPS = { style: { transitionDelay: "0.5s" } };
 
