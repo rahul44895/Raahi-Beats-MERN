@@ -1,78 +1,63 @@
 const express = require("express");
-const router = express.Router();
 const upload = require("../middlewares/multer");
-const deleteFiles = require("../Utils/DeleteFile");
 const ArtistSchema = require("../models/ArtistSchema");
 const SongsSchema = require("../models/SongSchema");
-const { default: mongoose } = require("mongoose");
+const mongoose = require("mongoose");
+const asyncHandler = require("../middlewares/asyncHandler");
+const { badRequest, conflict } = require("../errors/AppError");
+
+const router = express.Router();
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 //POST - Add Artists
 router.post(
   "/add",
   upload.fields([{ name: "artistImage", maxCount: 1 }]),
-  async (req, res) => {
-    try {
-      const { title } = req.body;
-      if (!req.files?.["artistImage"]?.[0] || !title) {
-        if (req.files?.["artistImage"]?.[0]) deleteFiles(req.files);
-        return res.status(400).json({
-          success: false,
-          error: "All fields are required",
-        });
-      }
-      let artist = await ArtistSchema.findOne({
-        name: { $regex: title, $options: "i" },
-      });
-      if (artist) {
-        deleteFiles(req.files);
-        return res.status(201).json({
-          success: false,
-          error: "Artist already exists in the database.",
-        });
-      }
-      artist = new ArtistSchema({
-        name: title,
-        avatar:
-          req.files && req.files["artistImage"][0]
-            ? req.files["artistImage"][0].path
-            : "",
-        songs: [],
-      });
-      let songs = await SongsSchema.find();
-      let tempSong = [];
-      for (const currSong of songs) {
-        let updated = false;
-        currSong.artists.forEach((currArtist) => {
-          if (currArtist.name.toLowerCase() === title.toLowerCase()) {
-            currArtist._id = artist._id;
-            updated = true;
-          }
-        });
-
-        if (updated) {
-          await currSong.save();
-          tempSong.push({ _id: currSong._id });
-        }
-      }
-      artist.songs = tempSong ? tempSong : [];
-      await artist.save();
-      res
-        .status(200)
-        .json({ success: true, message: "Artist saved successfully", artist });
-    } catch (error) {
-      console.log(error);
-      deleteFiles(req.files);
-      res.status(500).json({
-        success: false,
-        error: "Some error occured while saving the artist info.",
-      });
+  asyncHandler(async (req, res) => {
+    const title = req.body.title?.trim();
+    const image = req.files?.artistImage?.[0];
+    if (!image || !title) {
+      throw badRequest("Artist name and image are required.");
     }
-  }
+    let artist = await ArtistSchema.findOne({
+      name: { $regex: `^${escapeRegex(title)}$`, $options: "i" },
+    });
+    if (artist) {
+      throw conflict("Artist already exists.");
+    }
+    artist = new ArtistSchema({
+      name: title,
+      avatar: image.path,
+      songs: [],
+    });
+    let songs = await SongsSchema.find();
+    let tempSong = [];
+    for (const currSong of songs) {
+      let updated = false;
+      currSong.artists.forEach((currArtist) => {
+        if (currArtist.name.toLowerCase() === title.toLowerCase()) {
+          currArtist._id = artist._id;
+          updated = true;
+        }
+      });
+
+      if (updated) {
+        await currSong.save();
+        tempSong.push({ _id: currSong._id });
+      }
+    }
+    artist.songs = tempSong;
+    await artist.save();
+    res
+      .status(201)
+      .json({ success: true, message: "Artist saved successfully", artist });
+  })
 );
 
 // POST - Get Artists
-router.post("/", async (req, res) => {
-  try {
+router.post(
+  "/",
+  asyncHandler(async (req, res) => {
     let artists;
     let total;
     const search = req.query.search;
@@ -82,14 +67,14 @@ router.post("/", async (req, res) => {
       searchQuery = {
         $or: [
           ...(isObjectId ? [{ _id: search }] : []),
-          { name: { $regex: search, $options: "i" } },
+          { name: { $regex: escapeRegex(search), $options: "i" } },
           { shortenURL: search },
         ],
       };
       artists = await ArtistSchema.find({ ...searchQuery });
       total = await ArtistSchema.countDocuments({ ...searchQuery });
     } else {
-      let countOfArtists = req.body.countOfArtists || 0;
+      let countOfArtists = Number(req.body.countOfArtists || 0);
       artists = ArtistSchema.aggregate([
         {
           $addFields: {
@@ -144,58 +129,7 @@ router.post("/", async (req, res) => {
     }
 
     res.status(200).json({ success: true, total, artists: tempArtists });
-  } catch (error) {
-    console.log(error);
-    res.status(500).json({
-      success: false,
-      error: "Some error occured while fetching the artist info.",
-    });
-  }
-});
-
-// update the song IDs in all the artists
-router.put("/update/artists/songs", async (req, res) => {
-  try {
-    let songs = await SongsSchema.find();
-    for (const currSong of songs) {
-      let artists = currSong.artists;
-      if (artists) {
-        for (const key in artists) {
-          const currArtist = artists[key];
-          let artist = await ArtistSchema.findOne({
-            _id: currArtist._id,
-          });
-          if (artist) {
-            let songsArr = JSON.parse(JSON.stringify(artist.songs));
-            let condition = songsArr.some((e) => e._id == currSong._id);
-            if (!condition) songsArr.push({ _id: currSong._id.toString() });
-            artist.songs = songsArr;
-          } else {
-            artist = new ArtistSchema({
-              name: currArtist.name.trim(),
-              avatar: "undefined",
-              songs: [{ _id: newSong._id.toString() }],
-            });
-          }
-          await artist.save();
-        }
-      }
-    }
-    res.status(200).json({ success: true, songs });
-  } catch (error) {
-    console.log(error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-//delete all the songs from the artist array
-router.delete("/delete/songs", async (req, res) => {
-  let artists = await ArtistSchema.find();
-  for (const currArtist of artists) {
-    currArtist.songs = [];
-    await currArtist.save();
-  }
-  res.send(artists);
-});
+  })
+);
 
 module.exports = router;

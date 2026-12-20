@@ -19,6 +19,7 @@ const { badRequest } = require("../errors/AppError");
 
 // Environment variables
 const JWT_SECRET_KEY = config.jwt.secret;
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const getOptionalUser = async (token) => {
   if (!token) return null;
@@ -59,7 +60,10 @@ router.post(
       : null;
 
     let song = await SongsSchema.findOne({
-      title: { $regex: req.body.title.trim(), $options: "i" },
+      title: {
+        $regex: `^${escapeRegex(req.body.title.trim())}$`,
+        $options: "i",
+      },
     });
 
     if (song) throw badRequest("Song already found in the database.");
@@ -136,10 +140,10 @@ router.post(
       searchQuery = {
         $or: [
           ...(isObjectId ? [{ _id: search }] : []),
-          { title: { $regex: search, $options: "i" } },
-          { "artists.name": { $regex: search, $options: "i" } },
-          { album: { $regex: search, $options: "i" } },
-          { genre: { $regex: search, $options: "i" } },
+          { title: { $regex: escapeRegex(search), $options: "i" } },
+          { "artists.name": { $regex: escapeRegex(search), $options: "i" } },
+          { album: { $regex: escapeRegex(search), $options: "i" } },
+          { genre: { $regex: escapeRegex(search), $options: "i" } },
           { shortenURL: search },
         ],
       };

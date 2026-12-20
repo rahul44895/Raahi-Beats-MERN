@@ -17,10 +17,11 @@ const removeUploadedFile = async (file) => {
 // Same, for multer's `.fields()` shape: { fieldName: [file, ...] }.
 //
 // Deliberately flattens every field rather than checking known field names.
-// Utils/DeleteFile.js (still used by the song/artist routes) chains
-// `if (coverImage) ... else if (filePath) ...`, so when a song upload fails
-// after both files landed it deletes only the cover image and orphans the
-// much larger audio file. Iterating the values has no such gap.
+// The helper this replaced (Utils/DeleteFile.js, now deleted) chained
+// `if (coverImage) ... else if (filePath) ...`, so when a song upload failed
+// after both files landed it deleted only the cover image and orphaned the
+// much larger audio file. Iterating the values has no such gap, and keeps
+// working when a route adds a new upload field.
 const removeUploadedFiles = async (files) => {
   if (!files) return;
   const all = Object.values(files).flat();
