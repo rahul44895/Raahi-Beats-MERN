@@ -31,7 +31,9 @@ Root `.env` (not committed, must be created manually per the README): `MONGO_URI
 
 `client/.env` is no longer tracked in git; it is gitignored and regenerated locally by the sync script. Don't re-add it.
 
-All backend env access goes through `config/index.js`, which loads `dotenv`, fails at boot if `MONGO_URI` or `JWT_SECRET_KEY` is missing, and exports a frozen config object. It must be the first `require` in `index.js`. The MongoDB database name (`raahi-beats-mern`) and the CORS allowlist also live there. Three files still read `process.env.JWT_SECRET_KEY` directly when they load (`middlewares/decodeToken.js`, `routes/PlaylistRoute.js`, `routes/SongsRoute.js`); switch them to `config.jwt.secret` when touching them.
+All backend env access goes through `config/index.js`, which loads `dotenv`, fails at boot if `MONGO_URI` or `JWT_SECRET_KEY` is missing, and exports a frozen config object. It must be the first `require` in `index.js`. The MongoDB database name (`raahi-beats-mern`) and the CORS allowlist also live there. Two files still read `process.env.JWT_SECRET_KEY` directly when they load (`middlewares/decodeToken.js`, `routes/PlaylistRoute.js`); switch them to `config.jwt.secret` when touching them.
+
+MongoDB is connected through `infra/database/mongoose.js` (a `MongoDatabase` singleton with `connect()`/`disconnect()`); `index.js` does not require `mongoose` directly. Any future database gets its own file in `infra/database/` with the same `connect()`/`disconnect()` contract.
 
 ## Architecture
 
@@ -45,7 +47,9 @@ Layering is mid-migration. The **user domain** is split into `controllers/user.c
 - `models/` — Mongoose schemas: `UserSchema`, `SongSchema`, `ArtistSchema`, `PlaylistSchema`, `ChatSchema`, `ContactsSchema`.
 - `middlewares/` — `decodeToken.js` (JWT cookie → `req.user`, applied selectively per-route, not globally), `multer.js` (song/artist file storage), `UserFileUpload.js` (avatar upload).
 - `websocket/chatWebsocket.js` — Socket.IO server mounted at namespace `/api/chatnamespace`, handles `register` (bind socket id to a `ChatSchema` doc by user email) and `private-message` (persists to both sender's and receiver's `ChatSchema` doc, relays live if the receiver's socket is known).
-- `Utils/DeleteFile.js` — cleans up uploaded files when a request fails partway through.
+- `Utils/DeleteFile.js` — old upload cleanup helper with an `else if` bug that leaves files behind. Now used only by `ArtistsRoute.js`; new code should throw and let `errorHandler` clean up via `Utils/fileCleanup.js`.
+- **Error-handling pattern for route handlers**: wrap each handler in `asyncHandler`, don't write `try/catch`, and `throw` an `AppError` helper (`badRequest`, `notFound`, …) for expected failures. The global `errorHandler` formats the response as `{ success: false, error }`, deletes any uploaded files, and maps JWT errors to 401. Done so far for `UsersRoute` and `SongsRoute`.
+- **Optional identity on read endpoints**: `SongsRoute.js`'s `getOptionalUser(token)` treats a missing, invalid or expired token (or a deleted user) as anonymous and returns `null`. Use the same approach elsewhere instead of calling `JWT.verify` directly on `req.body.userToken`.
 - `uploads/` — local disk storage for song/artist/user media, served statically at `/api/uploads`. **This directory is committed to git** (252 binary files).
 
 **Data model quirks to know before touching schemas**: Songs/Artists cross-reference each other by embedding `{_id, name}` pairs rather than using Mongoose `populate` (population would break anyway — `ArtistSchema.songs` sets `ref: "Songs"` and `ChatSchema.user` sets `ref: "Users"`, but the actual registered model names are singular `"Song"`/`"User"`). Route handlers re-fetch and re-embed data manually (`JSON.parse(JSON.stringify(doc))` is the dominant pattern for turning a Mongoose doc into a plain object across almost every route, instead of `.lean()`). "Liked" status for a song/artist is computed per-request by decoding an optional `userToken` from the request body and cross-checking `User.favourites` — this logic is duplicated near-verbatim across `SongsRoute`, `PlaylistRoute`.
@@ -74,9 +78,9 @@ Captured from a full-codebase read on 2026-07-27, before any refactor work start
 
 - Auth cookie (`token`) is set with `httpOnly: false` (now in `Utils/authCookies.js`) — readable/stealable via JS, defeats the point of an httpOnly session cookie. Blocked on frontend work: four client files read the cookie directly (see backend backlog §4.0).
 - `SongsRoute` and `ArtistsRoute` add/delete endpoints have no auth middleware — anyone can create/delete songs and artists without logging in.
-- `SongsRoute.js`'s root `POST /` handler (list/search songs) has no top-level `try/catch`; an invalid `userToken` will throw inside `JWT.verify` uncaught.
+- ~~`SongsRoute.js`'s root `POST /` handler has no top-level `try/catch`; an invalid `userToken` crashes the server.~~ **Fixed (commit `95aedda`)**: all `SongsRoute` handlers use `asyncHandler`, and bad tokens are treated as anonymous. **Still open:** `ArtistsRoute.js`'s `DELETE /delete/songs` has no `try/catch` and can still crash the process.
 - No rate limiting anywhere (login is brute-forceable), no CSRF protection despite cookie-based auth, no `helmet`.
-- ~~The error-handling middleware in `index.js` is registered _before_ the routes.~~ **Fixed (commit `c573f44`)**: `middlewares/errorHandler.js` is now the last global middleware. Still open: the five non-user routers don't wrap handlers in `asyncHandler`, so most of their async errors never reach `next(err)`, and `ChatsRoute.js`'s own per-router error middleware is still dead.
+- ~~The error-handling middleware in `index.js` is registered _before_ the routes.~~ **Fixed (commit `c573f44`)**: `middlewares/errorHandler.js` is now the last global middleware. Still open: four routers (`ArtistsRoute`, `PlaylistRoute`, `ChatsRoute`, `UtilsRoute`) don't wrap handlers in `asyncHandler` yet, so most of their async errors never reach `next(err)`, and `ChatsRoute.js`'s own per-router error middleware is still dead.
 - `ChatsRoute.js` builds its router with `express()` (a full app instance) instead of `express.Router()`.
 - Mongoose `ref` name mismatches: `ArtistSchema.songs[]` refs `"Songs"` (registered model is `"Song"`); `ChatSchema.user` refs `"Users"` (registered model is `"User"`) — `populate()` would silently fail if ever used.
 
@@ -104,6 +108,9 @@ Captured from a full-codebase read on 2026-07-27, before any refactor work start
 - ```12 components duplicate an identical "read `.navbar` offsetHeight" `useEffect`; the `window.innerWidth < 1000` mobile breakpoint is hardcoded independently in 5+ files.~~ **Fixed**: `client/src/hooks/{useNavbarHeight,useIsMobile,useElementHeight}.js` replace all of these (commit `e8b4a35`) — see `docs/frontend-optimization-backlog.md` #7-9.
 
   ```
+
+  ```
+
 - `AudioState`'s context value is still a large object rebuilt every render with no `useMemo` — **deliberately deferred**, tracked as its own follow-up (not yet scheduled) since it touches every one of its ~11 exposed functions, not a quick fix. Every _other_ context provider (`Playlist`, `Share`, `Alert`, `Artist`, `Authentication`) is now memoized, and `SongCardXL`/`SongCardMedium` are wrapped in `React.memo` (commits `83e39d2`, `2052ec9`, `15c583e`) — but those cards (and anything else reading `AudioContext`) still re-render on any `AudioState` change (volume, queue, loop) until that provider itself is memoized.
 - Commented-out dead code: `Seekbar.jsx`'s was removed during the seekbar rewrite (commit `32bfbed`). Still present: `SongDetailsPage.jsx`'s commented `<table>` block, `FullScreen.jsx`'s commented old loop UI (`SlLoop` — note the _import_ was already removed as dead in commit `15c583e`, just not the JSX block itself), and `HomePage.jsx`'s orphaned "Most Liked Song..." literal text.
 - Inconsistent error/loading UX: a mix of `showAlert()`, raw `alert()`, and `console.log`, and loading states are just literal `"Loading..."` text with no shared component; no error boundaries anywhere.
