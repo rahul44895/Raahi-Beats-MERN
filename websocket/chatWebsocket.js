@@ -2,7 +2,7 @@ const { Server } = require("socket.io");
 const JWT = require("jsonwebtoken");
 const UserSchema = require("../models/UserSchema");
 const ChatSchema = require("../models/ChatSchema");
-const { v4: uuid } = require("uuid");
+const { randomUUID: uuid } = require("crypto");
 const config = require("../config");
 
 const chatWebsocket = (server) => {
