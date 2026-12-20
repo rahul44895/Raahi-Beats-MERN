@@ -123,8 +123,8 @@ Cross-referenced all 30 backend routes against every `${host}/…` call in `clie
 | `POST /artists/add`                     | **none**      | Writes files + rewrites every Song's artist array.                                               |
 | ~~`PUT /artists/update/artists/songs`~~ | —             | **Deleted in `350cdd1`.** Was a full-collection rewrite with a guaranteed `ReferenceError` (#2). |
 | ~~`DELETE /artists/delete/songs`~~      | —             | **Deleted in `350cdd1`.** Wiped `songs: []` on every artist document, with no `try/catch`.       |
-| `POST /utils/short-link/songs`          | **none**      | Regenerates `shortenURL` for **every** song — instantly breaks every share link ever handed out. |
-| `GET /utils/short-link/artists`         | **none**      | Same, for artists. **`GET`**, so a crawler, a prefetcher, or an `<img src>` can trigger it.      |
+| ~~`POST /utils/short-link/songs`~~      | —             | **Deleted in `28d072e`.** Regenerated every song's share link, breaking all shared links.        |
+| ~~`GET /utils/short-link/artists`~~     | —             | **Deleted in `28d072e`.** Same for artists, and a `GET`, so a crawler could trigger it.          |
 | `DELETE /chat/delete`                   | `decodeToken` | Fine — properly authed and ownership-checked. Just unused.                                       |
 
 The last one is the only benign entry. The other eight are the highest-priority items in this document (§4.1 #1).
@@ -201,12 +201,22 @@ Items **closed**: #2, #3, #15. Items **advanced**: #1 (2 of the 8 unauthenticate
 
 Items **closed**: #23. Items **advanced**: #9, #22. Still open: `getOptionalUser` is copied in `SongsRoute.js` and `PlaylistRoute.js` (move it to `Utils/`); `/add` still validates with a hand-written loop and returns 200; `decodeToken`'s 401 responses have no `success` field.
 
+**2026-12-21 — `UtilsRoute.js` made crash-safe; bulk short-link endpoints removed** (commit `28d072e`). Rahul implemented this himself from review suggestions.
+
+- `POST /share-link` (the only endpoint the client uses) is wrapped in `asyncHandler` and throws `badRequest` / `notFound` (404 for a missing song, was 400). The client only checks `data.success`, so this is safe for it.
+- **Deleted** `POST /short-link/songs` and `GET /short-link/artists`: one-off backfills that needed no login and gave every song/artist a new random share link, breaking every link ever shared. The `GET` could be triggered by a crawler, a prefetch or a chat link preview. `shortenURL` is `required: true` on both schemas, so new records can't be created without one and the backfill is no longer needed.
+- Smoke-tested without a database: `POST /share-link` with `{}` → 400 JSON; both removed paths → the JSON 404 from `index.js`.
+
+Items **advanced**: #1 (4 of the 8 unauthenticated endpoints now deleted), #9 (only `ChatsRoute` left).
+
+**Bug found while reviewing (not yet fixed): `POST /artists/add` always fails.** `ArtistSchema.shortenURL` is `required: true`, but `/artists/add` never sets it, so every save throws a Mongoose `ValidationError` (now a generic 500). It predates this refactor; the deleted `GET /short-link/artists` was probably the workaround. `SongsRoute`'s `PUT /update/songs/artists` has the same problem when it creates an artist. Planned fix: a shared `Utils/slug.js` `makeSlug(name)` using Node's `crypto` (`randomBytes(6).toString("base64url")`), used by every place that creates a song or artist. That also removes the deprecated `shortid` dependency. (Not `nanoid`: its current major version only supports ES modules, and this backend uses `require`.)
+
 ### 4.1 Tier 0 — crash vectors & security (do these first)
 
 1. **Lock down or delete the eight unauthenticated write endpoints in §3.**
    `UserSchema` already has `role: { enum: ["user","admin"], default: "user" }` — **and nothing in the codebase ever reads it.** The field was added and forgotten. Fix is two-part: (a) add a `requireRole("admin")` middleware that builds on `decodeToken`; (b) move the four _migration_ endpoints (`songs/update/songs/artists`, `artists/update/artists/songs`, `artists/delete/songs`, `utils/short-link/*`) out of the HTTP surface entirely into `scripts/` CLI one-offs — they are backfills, not API operations, and `GET /utils/short-link/artists` being a `GET` means it is one prefetch away from destroying every share link in production.
    _Broader than `CLAUDE.md`'s existing "SongsRoute and ArtistsRoute add/delete have no auth" line — that entry undercounts by six endpoints and misses the `GET`-triggers-destruction case._
-   **Advanced in `350cdd1`:** `PUT /artists/update/artists/songs` and `DELETE /artists/delete/songs` were deleted outright rather than moved to `scripts/`. **Six remain:** `POST /songs/add`, `DELETE /songs/delete`, `PUT /songs/update/songs/artists`, `POST /artists/add`, `POST /utils/short-link/songs`, `GET /utils/short-link/artists`. All still need no login.
+   **Advanced in `350cdd1`:** `PUT /artists/update/artists/songs` and `DELETE /artists/delete/songs` were deleted outright rather than moved to `scripts/`. `POST /utils/short-link/songs` and `GET /utils/short-link/artists` were deleted in `28d072e`. **Four remain:** `POST /songs/add`, `DELETE /songs/delete`, `PUT /songs/update/songs/artists`, `POST /artists/add`. All still need no login.
 
 2. ~~**Fix the guaranteed `ReferenceError` in `ArtistsRoute.js:177`.**~~ **Closed in `350cdd1`:** the endpoint was deleted. Original note: The `else` branch of `PUT /update/artists/songs` references `newSong._id` — a variable that does not exist in that scope or any enclosing one. Any request reaching that branch (artist `_id` embedded in a song but no matching Artist doc) throws. Currently masked only by the endpoint being orphaned.
 
@@ -226,7 +236,7 @@ Items **closed**: #23. Items **advanced**: #9, #22. Still open: `getOptionalUser
 8. **Add `helmet`, `express-rate-limit`, and CSRF protection.** Already in `CLAUDE.md`; restating for ordering only — rate-limiting login is the single highest-value item here (`/login` is currently unlimited-attempt brute-forceable against bcrypt, which also makes it a cheap CPU-exhaustion vector). Depends on #6 to identify clients correctly.
 
 9. **Move the error-handling middleware below the routes, and make handlers actually reach it.** Already in `CLAUDE.md`. Note the dependency: this is worth little until #3's `asyncHandler` exists, since without it rejections never reach `next(err)` at all. Do #3 first, then this, then delete the two dead per-router error middlewares in `UsersRoute.js:173` and `ChatsRoute.js:136`.
-   **Advanced in `c573f44`:** the `index.js` half is done. `middlewares/errorHandler.js` is now the last global middleware, and the inline handler is gone. Still open: two routers (`ChatsRoute`, `UtilsRoute`) don't use `asyncHandler` yet, so their async errors still mostly never reach `next(err)`. `SongsRoute` was done in `95aedda`, `ArtistsRoute` in `350cdd1`, `PlaylistRoute` in `962368a`. `ChatsRoute.js:136`'s own error middleware is still there and still dead. (`UsersRoute.js`'s old one was already replaced by `errorHandler` in `55f5787`.)
+   **Advanced in `c573f44`:** the `index.js` half is done. `middlewares/errorHandler.js` is now the last global middleware, and the inline handler is gone. Still open: only `ChatsRoute` doesn't use `asyncHandler` yet, so its async errors still mostly never reach `next(err)`. `SongsRoute` was done in `95aedda`, `ArtistsRoute` in `350cdd1`, `PlaylistRoute` in `962368a`, `UtilsRoute` in `28d072e`. `ChatsRoute.js:136`'s own error middleware is still there and still dead. (`UsersRoute.js`'s old one was already replaced by `errorHandler` in `55f5787`.)
 
 10. **Harden the chat websocket.** `chatWebsocket.js:28`'s `JWT.verify` sits outside any `try/catch` inside an `async` socket handler — an invalid token is an unhandled rejection, i.e. another process-kill path (same mechanism as #3). Alongside it: `contact.save()` at line 93 is **not awaited** (silent lost write + another unhandled-rejection source); there is **no `disconnect` handler at all**, so `ChatSchema.socketID` rows go stale forever and messages get emitted into dead socket IDs; and `data.receiverEmail` is never validated against a real user, so anyone can spray messages at arbitrary strings and create unbounded `ChatSchema` documents. Convert `register` into a proper `io.use()` handshake-auth middleware rather than a post-connection event.
 
@@ -396,7 +406,7 @@ Things that don't exist at all, roughly by how much their absence costs:
 **Dependency hygiene**
 
 - `mongodb` (`^6.8.0`) is a direct dependency alongside `mongoose`, which bundles its own driver — redundant, removable.
-- `shortid` is deprecated upstream (already in `CLAUDE.md`) → `nanoid`.
+- `shortid` is deprecated upstream (already in `CLAUDE.md`). Replace with a `crypto`-based `makeSlug` helper rather than `nanoid` (whose current version is ES-modules-only); see the `28d072e` progress-log entry.
 - `multer@1.x` is no longer maintained → `multer@2.x`.
 - `uuid` is used for exactly one thing (chat message ids, `chatWebsocket.js:131`, `:138`) → `crypto.randomUUID()`, one fewer dependency.
 - No `npm audit` in any workflow.

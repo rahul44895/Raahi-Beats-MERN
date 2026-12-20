@@ -48,7 +48,7 @@ Layering is mid-migration. The **user domain** is split into `controllers/user.c
 - `middlewares/` — `decodeToken.js` (JWT cookie → `req.user`, applied selectively per-route, not globally), `multer.js` (song/artist file storage), `UserFileUpload.js` (avatar upload).
 - `websocket/chatWebsocket.js` — Socket.IO server mounted at namespace `/api/chatnamespace`, handles `register` (bind socket id to a `ChatSchema` doc by user email) and `private-message` (persists to both sender's and receiver's `ChatSchema` doc, relays live if the receiver's socket is known).
 - `Utils/fileCleanup.js` — the only upload-cleanup helper (the old `Utils/DeleteFile.js` was deleted in `350cdd1`). Route code shouldn't call it directly: throw, and `errorHandler` calls it.
-- **Error-handling pattern for route handlers**: wrap each handler in `asyncHandler`, don't write `try/catch`, and `throw` an `AppError` helper (`badRequest`, `notFound`, `conflict`, …) for expected failures. The global `errorHandler` formats the response as `{ success: false, error }`, deletes any uploaded files, and maps JWT errors to 401. Done so far for `UsersRoute`, `SongsRoute`, `ArtistsRoute` and `PlaylistRoute`. Ownership checks query `{ _id, user: req.user }` and return 404 when nothing matches.
+- **Error-handling pattern for route handlers**: wrap each handler in `asyncHandler`, don't write `try/catch`, and `throw` an `AppError` helper (`badRequest`, `notFound`, `conflict`, …) for expected failures. The global `errorHandler` formats the response as `{ success: false, error }`, deletes any uploaded files, and maps JWT errors to 401. Done so far for `UsersRoute`, `SongsRoute`, `ArtistsRoute`, `PlaylistRoute` and `UtilsRoute`; only `ChatsRoute` remains. Ownership checks query `{ _id, user: req.user }` and return 404 when nothing matches.
 - **User input in `$regex`** must go through `escapeRegex(...)` (currently defined in both `SongsRoute.js` and `ArtistsRoute.js`). Duplicate-name checks anchor it with `^…$` so they match the whole name, not a substring. Exact-match fields like `shortenURL` are not escaped.
 - **Optional identity on read endpoints**: `getOptionalUser(token)` (currently copied in `SongsRoute.js` and `PlaylistRoute.js`; move it to `Utils/` before a third copy) treats a missing, invalid or expired token (or a deleted user) as anonymous and returns `null`. Use the same approach elsewhere instead of calling `JWT.verify` directly on `req.body.userToken`.
 - `uploads/` — local disk storage for song/artist/user media, served statically at `/api/uploads`. **This directory is committed to git** (252 binary files).
@@ -78,10 +78,11 @@ Captured from a full-codebase read on 2026-07-27, before any refactor work start
 **Security / correctness (highest priority):**
 
 - Auth cookie (`token`) is set with `httpOnly: false` (now in `Utils/authCookies.js`) — readable/stealable via JS, defeats the point of an httpOnly session cookie. Blocked on frontend work: four client files read the cookie directly (see backend backlog §4.0).
-- `SongsRoute` and `ArtistsRoute` add/delete endpoints have no auth middleware — anyone can create/delete songs and artists without logging in.
+- `SongsRoute` and `ArtistsRoute` add/delete endpoints have no auth middleware — anyone can create/delete songs and artists without logging in. Four such endpoints remain (backend backlog #1); the bulk share-link endpoints in `UtilsRoute` were deleted in `28d072e`.
+- **`POST /artists/add` always fails**: `ArtistSchema.shortenURL` is `required: true` but the handler never sets it, so every save throws a `ValidationError` (500). `SongsRoute`'s `PUT /update/songs/artists` has the same gap when creating artists. Planned fix: a shared `makeSlug` helper (see backend backlog, `28d072e` entry).
 - ~~`SongsRoute.js`'s root `POST /` handler has no top-level `try/catch`; an invalid `userToken` crashes the server.~~ **Fixed (commit `95aedda`)**: all `SongsRoute` handlers use `asyncHandler`, and bad tokens are treated as anonymous. The other crash path, `ArtistsRoute`'s `DELETE /delete/songs`, was deleted in `350cdd1` along with the broken `PUT /update/artists/songs`.
 - No rate limiting anywhere (login is brute-forceable), no CSRF protection despite cookie-based auth, no `helmet`.
-- ~~The error-handling middleware in `index.js` is registered _before_ the routes.~~ **Fixed (commit `c573f44`)**: `middlewares/errorHandler.js` is now the last global middleware. Still open: two routers (`ChatsRoute`, `UtilsRoute`) don't wrap handlers in `asyncHandler` yet, so most of their async errors never reach `next(err)`, and `ChatsRoute.js`'s own per-router error middleware is still dead.
+- ~~The error-handling middleware in `index.js` is registered _before_ the routes.~~ **Fixed (commit `c573f44`)**: `middlewares/errorHandler.js` is now the last global middleware. Still open: `ChatsRoute` doesn't wrap its handlers in `asyncHandler` yet, so most of its async errors never reach `next(err)`, and its own per-router error middleware is still dead.
 - `ChatsRoute.js` builds its router with `express()` (a full app instance) instead of `express.Router()`.
 - Mongoose `ref` name mismatches: `ArtistSchema.songs[]` refs `"Songs"` (registered model is `"Song"`); `ChatSchema.user` refs `"Users"` (registered model is `"User"`) — `populate()` would silently fail if ever used.
 
@@ -99,7 +100,7 @@ Captured from a full-codebase read on 2026-07-27, before any refactor work start
 - Pervasive `JSON.parse(JSON.stringify(doc))` instead of Mongoose `.lean()`/`.toObject()`.
 - "Liked" status computation duplicated across `SongsRoute` and `PlaylistRoute`.
 - No centralized logger (raw `console.log`/`console.error` throughout), no request validation library (manual regex checks inline), inconsistent response shapes (`error` vs `message` fields vary by route).
-- `shortid` package (used for slug generation) is deprecated upstream — candidate for replacing with `nanoid`.
+- `shortid` package (used for slug generation in `SongsRoute` and `UtilsRoute`) is deprecated upstream. Replace it with a `crypto`-based `makeSlug` helper, not `nanoid` (current `nanoid` is ES-modules-only and this backend uses `require`).
 - No tests, no CI.
 
 **Frontend structure:**
