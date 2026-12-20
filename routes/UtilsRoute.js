@@ -2,22 +2,19 @@ const express = require("express");
 const router = express.Router();
 const shortid = require("shortid");
 const SongSchema = require("../models/SongSchema");
-const ArtistSchema = require("../models/ArtistSchema");
+const asyncHandler = require("../middlewares/asyncHandler");
+const { badRequest, notFound } = require("../errors/AppError");
 
-router.post("/share-link", async (req, res) => {
-  try {
-    if (!req.body.songID) {
-      return res.status(400).json({
-        success: false,
-        error: "Song ID is required to generate the shareable URL",
-      });
+router.post(
+  "/share-link",
+  asyncHandler(async (req, res) => {
+    const { songID } = req.body;
+    if (!songID) {
+      throw badRequest("Song ID is required to generate the shareable URL");
     }
-    const song = await SongSchema.findById(req.body.songID);
+    const song = await SongSchema.findById(songID);
     if (!song) {
-      return res.status(400).json({
-        success: false,
-        error: "Song not found in the database.",
-      });
+      throw notFound("Song not found.");
     }
     if (!song.shortenURL) {
       const uniqueID = shortid.generate();
@@ -33,79 +30,7 @@ router.post("/share-link", async (req, res) => {
       message: "Shareable link created successfully",
       songURL: `song/${song.shortenURL}`,
     });
-  } catch (error) {
-    console.log("Error generating unique ID:", error);
-    res.status(500).json({
-      success: false,
-      error: "An error occurred while generating the shareable link",
-    });
-  }
-});
-
-router.post("/short-link/songs", async (req, res) => {
-  try {
-    const songs = await SongSchema.find();
-    if (songs.length === 0) {
-      return res.status(400).json({
-        success: false,
-        error: "Songs not found in the database.",
-      });
-    }
-
-    for (let currSong of songs) {
-      const uniqueID = shortid.generate();
-      currSong.shortenURL = `${currSong.title.replace(
-        /[^a-zA-Z0-9]/g,
-        "-"
-      )}/${uniqueID}`;
-      await currSong.save();
-    }
-
-    res.status(200).json({
-      success: true,
-      message: "Shorten link created successfully",
-    });
-  } catch (error) {
-    console.log(error);
-    res.status(500).json({
-      success: false,
-      message:
-        "Internal server error occured while generating short links for the songs. ",
-    });
-  }
-});
-
-router.get("/short-link/artists", async (req, res) => {
-  try {
-    const artists = await ArtistSchema.find();
-    if (artists.length === 0) {
-      return res.status(400).json({
-        success: false,
-        error: "Songs not found in the database.",
-      });
-    }
-
-    for (let currArtist of artists) {
-      const uniqueID = shortid.generate();
-      currArtist.shortenURL = `${currArtist.name.replace(
-        /[^a-zA-Z0-9]/g,
-        "-"
-      )}/${uniqueID}`;
-      await currArtist.save();
-    }
-
-    res.status(200).json({
-      success: true,
-      message: "Shorten link created successfully",
-    });
-  } catch (error) {
-    console.log(error);
-    res.status(500).json({
-      success: false,
-      message:
-        "Internal server error occured while generating short links for the songs. ",
-    });
-  }
-});
+  })
+);
 
 module.exports = router;
