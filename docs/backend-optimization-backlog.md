@@ -16,10 +16,38 @@ Drafted 2026-07-29 from a full-backend read. Verify an item still applies before
 
 ### Request path
 
+_Updated 2026-12-20 after commit `c573f44`. The original 2026-07-29 diagram is kept below it for comparison._
+
 ```
 client (CRA, REACT_APP_HOST = "<origin>/api")
    │
    ▼
+index.js
+   ├─ require("./config")              ← first line; loads dotenv + validates env
+   ├─ express.json()
+   ├─ cookieParser()
+   ├─ cors(config.cors)                ← one allowlist, shared with chatWebsocket
+   ├─ trust proxy 1                    ← production/staging only
+   ├─ /api/uploads → express.static("uploads/")
+   ├─ /api/users    → routes/UsersRoute.js
+   ├─ /api/songs    → routes/SongsRoute.js
+   ├─ /api/artists  → routes/ArtistsRoute.js
+   ├─ /api/playlist → routes/PlaylistRoute.js
+   ├─ /api/utils    → routes/UtilsRoute.js
+   ├─ /api/chat     → routes/ChatsRoute.js
+   ├─ chatWebsocket(server)            ← Socket.IO, namespace /api/chatnamespace; returns io
+   ├─ /api/* (unmatched) → 404 JSON
+   ├─ express.static("client/build")   ← runs unconditionally
+   ├─ GET * → client/build/index.html
+   ├─ errorHandler                     ← last middleware, so it is reachable
+   └─ start(): await mongoose.connect → server.listen → SIGTERM/SIGINT handlers
+                (connect failure ⇒ log + exit(1))
+```
+
+<details>
+<summary>Original (2026-07-29)</summary>
+
+```
 index.js
    ├─ mongoose.connect(...)            ← fire-and-forget, .catch(console.log)
    ├─ express.json()
@@ -28,18 +56,14 @@ index.js
    ├─ setInterval self-ping (15 min)   ← keep-alive hack in app code
    ├─ POST /api/deviceDetails          ← inline handler, console.logs IP + body
    ├─ error-handling middleware        ← registered BEFORE routes ⇒ catches nothing
-   ├─ /api/uploads → express.static("uploads/")
-   ├─ /api/users    → routes/UsersRoute.js
-   ├─ /api/songs    → routes/SongsRoute.js
-   ├─ /api/artists  → routes/ArtistsRoute.js
-   ├─ /api/playlist → routes/PlaylistRoute.js
-   ├─ /api/utils    → routes/UtilsRoute.js
-   ├─ /api/chat     → routes/ChatsRoute.js
-   ├─ chatWebsocket(server)            ← Socket.IO, namespace /api/chatnamespace
+   ├─ /api/uploads … /api/chat         ← routers
+   ├─ chatWebsocket(server)
    ├─ if (NODE_ENV === production||staging) { }   ← empty block, dead
-   ├─ express.static("client/build")   ← runs unconditionally
+   ├─ express.static("client/build")
    └─ GET * → client/build/index.html  ← swallows unknown /api routes as HTML
 ```
+
+</details>
 
 ### Layering
 
@@ -125,6 +149,20 @@ Still **explicitly open** and deliberately excluded from that pass:
 - **Case-insensitive email.** `EMAIL_PATTERN` permits `[a-zA-Z]`, so mixed-case addresses already exist in the database. Normalizing to lowercase would stop matching those accounts and lock those users out, so `validators/user.validator.js` trims but deliberately does not change case. Fixing this properly needs a one-off migration plus a collation-aware unique index — worth a task of its own.
 - **#15 (`Utils/DeleteFile.js`'s `else if` chain)** is unfixed. `Utils/fileCleanup.js` implements the correct field-agnostic behaviour, but only the user domain uses it; the song/artist routes still call the old helper and still orphan audio files. Merge the two when `SongsRoute` is migrated.
 
+**2026-12-20 — `index.js` restructured** (commit `c573f44`). Rahul implemented this himself from review suggestions.
+
+- MongoDB now connects inside an async `start()` **before** `server.listen`. If the connection fails, the server logs the error and exits with code 1 instead of serving requests with no database.
+- Uses `mongoose.connect(uri, { dbName })` instead of joining strings into the URL, so a `MONGO_URI` with a query string (`?retryWrites=…`) or trailing slash no longer produces a broken URL.
+- `middlewares/errorHandler.js` is mounted globally as the **last** middleware, replacing the inline `"Something broke!"` handler that was registered before the routes.
+- Unmatched `/api/*` requests return a JSON 404 instead of `index.html` with a 200.
+- Graceful shutdown: `SIGTERM`/`SIGINT` close Socket.IO (which also closes the HTTP server) and the Mongo connection, with a 10 s forced-exit fallback. `chatWebsocket()` now returns `io` for this.
+- `index.js` and `chatWebsocket.js` read from `config` (port, DB, JWT secret, CORS) instead of `process.env`. Also removed an unused `ContactsSchema` import from `chatWebsocket.js`.
+- The self-ping keep-alive and `POST /api/deviceDetails` (plus its `client/src/App.js` caller) are deleted.
+
+Items **fully closed**: #5, #6, #24. Items **advanced**: #9, #14, #23. **Deferred by decision**: #29 (see that item).
+
+**Deployment note:** with the self-ping gone, Render's free tier will now sleep the server after ~15 minutes idle, so the first request after that is a cold start. This is accepted for now; #29 tracks the proper fix.
+
 ### 4.1 Tier 0 — crash vectors & security (do these first)
 
 1. **Lock down or delete the eight unauthenticated write endpoints in §3.**
@@ -139,17 +177,18 @@ Still **explicitly open** and deliberately excluded from that pass:
 4. **Give the JWT an expiry.** `JWT.sign({ userID: user._id }, JWT_SECRET_KEY)` in both `/signup` and `/login` sets no `expiresIn`, so every token ever issued is valid **forever**. The 24-hour `cookieOptions.expires` only controls how long the _browser_ volunteers to send it — a copied token never stops working. Add `expiresIn`, and pair with #4b.
    4b. **`httpOnly: false` on the `token` cookie** (already in `CLAUDE.md`) is what makes #4 exploitable: any XSS reads the token, and that token is then a permanent credential. These two are one task, not two.
 
-5. **`POST /api/deviceDetails` is an open, unauthenticated, unbounded log-write endpoint.** It `console.log`s `req.ip` and the entire request body on every call. Three problems: it is a log-flooding / log-injection vector for anyone who finds it; it records user IPs (PII) with no retention policy or consent; and `req.ip` is wrong anyway because `app.set("trust proxy", …)` is never called, so behind Render's proxy every request logs the proxy's address. Decide whether this is a real telemetry feature (→ authenticate it, validate the body, rate-limit it, give it a real sink) or debug scaffolding (→ delete it, and the `App.js` call site).
+5. ~~**`POST /api/deviceDetails` is an open, unauthenticated, unbounded log-write endpoint.**~~ **Fixed in `c573f44`:** treated as debug scaffolding. Deleted both the endpoint and the `useEffect` in `client/src/App.js` that called it. Original note: It `console.log`s `req.ip` and the entire request body on every call. Three problems: it is a log-flooding / log-injection vector for anyone who finds it; it records user IPs (PII) with no retention policy or consent; and `req.ip` is wrong anyway because `app.set("trust proxy", …)` is never called, so behind Render's proxy every request logs the proxy's address. Decide whether this is a real telemetry feature (→ authenticate it, validate the body, rate-limit it, give it a real sink) or debug scaffolding (→ delete it, and the `App.js` call site).
 
-6. **`app.set("trust proxy", 1)`.** Needed before _any_ IP-based rate limiting (#8) can work, and before `req.ip` or `secure`-cookie detection is trustworthy on Render. Cheap, and it unblocks other items.
+6. ~~**`app.set("trust proxy", 1)`.**~~ **Fixed in `c573f44`:** set only when `config.isProdLike`, since local dev has no proxy in front of the app. Unblocks #8. Original note: Needed before _any_ IP-based rate limiting (#8) can work, and before `req.ip` or `secure`-cookie detection is trustworthy on Render. Cheap, and it unblocks other items.
 
 7. **Fix `res.clearCookie` in `/logout`.** `res.clearCookie("token")` / `("user")` pass no options, but the cookies were _set_ with `secure: true, sameSite: "none"` in production. A browser will not clear a cookie whose attributes don't match, so **logout can silently fail in production while appearing to succeed** (the client-side state clears, the credential doesn't). Pass the same `cookieOptions` minus `expires`.
 
 8. **Add `helmet`, `express-rate-limit`, and CSRF protection.** Already in `CLAUDE.md`; restating for ordering only — rate-limiting login is the single highest-value item here (`/login` is currently unlimited-attempt brute-forceable against bcrypt, which also makes it a cheap CPU-exhaustion vector). Depends on #6 to identify clients correctly.
 
 9. **Move the error-handling middleware below the routes, and make handlers actually reach it.** Already in `CLAUDE.md`. Note the dependency: this is worth little until #3's `asyncHandler` exists, since without it rejections never reach `next(err)` at all. Do #3 first, then this, then delete the two dead per-router error middlewares in `UsersRoute.js:173` and `ChatsRoute.js:136`.
+   **Advanced in `c573f44`:** the `index.js` half is done. `middlewares/errorHandler.js` is now the last global middleware, and the inline handler is gone. Still open: the five non-user routers don't use `asyncHandler` yet, so their async errors still mostly never reach `next(err)`. `ChatsRoute.js:136`'s own error middleware is still there and still dead. (`UsersRoute.js`'s old one was already replaced by `errorHandler` in `55f5787`.)
 
-10. **Harden the chat websocket.** `chatWebsocket.js:34`'s `JWT.verify` sits outside any `try/catch` inside an `async` socket handler — an invalid token is an unhandled rejection, i.e. another process-kill path (same mechanism as #3). Alongside it: `contact.save()` at line 99 is **not awaited** (silent lost write + another unhandled-rejection source); there is **no `disconnect` handler at all**, so `ChatSchema.socketID` rows go stale forever and messages get emitted into dead socket IDs; and `data.receiverEmail` is never validated against a real user, so anyone can spray messages at arbitrary strings and create unbounded `ChatSchema` documents. Convert `register` into a proper `io.use()` handshake-auth middleware rather than a post-connection event.
+10. **Harden the chat websocket.** `chatWebsocket.js:28`'s `JWT.verify` sits outside any `try/catch` inside an `async` socket handler — an invalid token is an unhandled rejection, i.e. another process-kill path (same mechanism as #3). Alongside it: `contact.save()` at line 93 is **not awaited** (silent lost write + another unhandled-rejection source); there is **no `disconnect` handler at all**, so `ChatSchema.socketID` rows go stale forever and messages get emitted into dead socket IDs; and `data.receiverEmail` is never validated against a real user, so anyone can spray messages at arbitrary strings and create unbounded `ChatSchema` documents. Convert `register` into a proper `io.use()` handshake-auth middleware rather than a post-connection event.
 
 ### 4.2 Tier 1 — small, isolated, high-impact
 
@@ -159,7 +198,7 @@ Still **explicitly open** and deliberately excluded from that pass:
 
 13. **Swap `JSON.parse(JSON.stringify(doc))` for `.lean()`.** In `CLAUDE.md` as "pervasive". Concrete count: **13 occurrences** — `SongsRoute` 6, `PlaylistRoute` 4, `ArtistsRoute` 3 (two of them inside a `Promise.all` map, i.e. once per song). `.lean()` skips Mongoose document hydration entirely rather than building full documents and then throwing them away — cheaper on both CPU and allocation. Mechanical, safe, testable one file at a time.
 
-14. **Delete the dead code.** `allSongs()` (`SongsRoute.js:521`) is defined and only referenced from a commented-out call. The empty `if (NODE_ENV === "production" || "staging") { }` block (`index.js:78-82`) — decide whether the two `express.static`/`app.get("*")` lines below it were meant to be _inside_ it. `PlaylistSchema.js:28-43`'s commented-out embedded-song fields. `chatWebsocket.js:127-132`'s commented offline-notice block.
+14. **Delete the dead code.** `allSongs()` (`SongsRoute.js:521`) is defined and only referenced from a commented-out call. ~~The empty `if (NODE_ENV === "production" || "staging") { }` block (`index.js:78-82`)~~ (deleted in `c573f44`; the `express.static`/`app.get("*")` lines stay unconditional, because nobody has confirmed `NODE_ENV` is set on Render). `PlaylistSchema.js:28-43`'s commented-out embedded-song fields. `chatWebsocket.js:121-126`'s commented offline-notice block.
 
 15. **Fix the `else if` bug in `Utils/DeleteFile.js`.** `deleteFiles` chains `if (coverImage) … else if (filePath) … else if (artistImage)`. `POST /songs/add` uploads **both** `coverImage` and `filePath`; on failure only the cover image is deleted and the (much larger) audio file is orphaned on disk permanently. Should be three independent `if`s — or better, iterate `Object.values(files).flat()` and stop enumerating field names at all.
 
@@ -188,8 +227,9 @@ Still **explicitly open** and deliberately excluded from that pass:
 22. **Extract the duplicated "liked status" enrichment.** Verbatim in `SongsRoute.js` ×4 and `PlaylistRoute.js` ×2 — decode `userToken`, `findById` the user, `.some()` over `favourites`. `POST /songs/likedSongs` does the _whole thing twice in one handler_ (lines 325 and 350), including two identical `JWT.verify` + `findById` calls for the same user in the same request. Extract to one `enrichWithLikes(docs, userId)` helper. `CLAUDE.md` lists this as duplication between two routes; the real count is six sites.
 
 23. **Introduce a config module with fail-fast validation.** `process.env.JWT_SECRET_KEY` is read at _module load_ in `SongsRoute`, `PlaylistRoute`, `decodeToken`, and `chatWebsocket` — which works today only because `require("dotenv").config()` happens to sit on `index.js:5`, two lines above the first route `require`. Reorder those two lines and every JWT operation silently starts signing with `undefined`. A `config/index.js` that loads dotenv, asserts `MONGO_URI` / `JWT_SECRET_KEY` / `PORT` are present, throws at boot if not, and exports frozen values removes both the ordering hazard and the "server runs, auth is broken" failure mode. Also the natural home for the CORS allowlist (#24) and the hardcoded `raahi-beats-mern` DB name.
+    **Advanced:** `config/index.js` exists (`55f5787`). As of `c573f44`, `index.js` and `chatWebsocket.js` read from it, and the DB name moved into it. Three files still read `process.env.JWT_SECRET_KEY` when they load: `middlewares/decodeToken.js:3`, `routes/PlaylistRoute.js:8`, `routes/SongsRoute.js:19`. These are safe today only because `index.js` requires `config` first; switch them to `config.jwt.secret` as each file is touched.
 
-24. **Consolidate the CORS allowlist.** Two hardcoded lists — `index.js:20-29` and `chatWebsocket.js:11-21` — that have **already drifted** (`http://192.168.1.6:3000` and `192.168.29.135:3000` appear in one but only the former in the other). Both contain personal LAN IPs. Move to config (#23), read from env.
+24. ~~**Consolidate the CORS allowlist.**~~ **Fixed in `c573f44`:** there is now one list in `config.cors`, used by both `index.js` and `chatWebsocket.js`. The home network IPs stay hardcoded in config **by decision**; reading them from a `CORS_ORIGINS` env var is deferred. Original note: Two hardcoded lists — `index.js:20-29` and `chatWebsocket.js:11-21` — that have **already drifted** (`http://192.168.1.6:3000` and `192.168.29.135:3000` appear in one but only the former in the other). Both contain personal LAN IPs. Move to config (#23), read from env.
 
 25. **Add structured logging.** **44** raw `console.log`/`console.error` calls across the backend, with no request correlation, no levels, and several logging full error objects next to user data (`PlaylistRoute.js:219` logs `{user: req.user, error}`). `pino` + a request-id middleware. Note `PlaylistRoute.js:52`'s bare `console.log(query)` on every private-playlist read, and `PlaylistRoute.js:150`'s `console.log("Given Playlist count is less than the actual one.")` — that one is swallowing what should be a 400.
 
@@ -200,6 +240,7 @@ Still **explicitly open** and deliberately excluded from that pass:
 28. **Convert the mutating reads from `POST` to `GET`.** `POST /songs`, `POST /songs/get/newrelease`, `POST /songs/get/oldsongs`, `POST /songs/likedSongs`, `POST /artists/`, `POST /playlist/get/*` are all pure reads sent as `POST` — because they pass `userToken` in the _body_. The token is already in an httpOnly-able cookie; `decodeToken` (or the optional variant from §6/ISP) can read it from there, freeing these to be `GET`s that browsers, CDNs, and `ETag`/`Cache-Control` can actually cache (#30). Touches the frontend too, so it's a coordinated change.
 
 29. **Add a real health endpoint and fix the self-ping.** The `setInterval` keep-alive (`index.js:35`) hits `/`, which serves `index.html` — it proves nothing about Mongo or the app. Add `GET /api/health` that checks `mongoose.connection.readyState`, and move the keep-alive out of application code into an external cron/uptime monitor (already flagged in `CLAUDE.md` as a hosting hack baked into app code). Note it also currently pings the **hardcoded production URL from every environment**, including localhost.
+    **Half done, rest deferred by decision (2026-12-20):** the self-ping was deleted in `c573f44`. Rahul chose **not** to add `/api/health` yet. Until it exists and an external monitor calls it, Render's free tier will sleep the server after about 15 minutes idle, and the next visitor waits through a cold start.
 
 ### 4.4 Tier 3 — structural, needs design first
 
@@ -218,7 +259,7 @@ Still **explicitly open** and deliberately excluded from that pass:
 
 32. **Move media off the local disk.** `uploads/` on Render is an **ephemeral filesystem — every redeploy wipes every user avatar and every uploaded song.** The 252 committed binaries in git (`CLAUDE.md`, repo hygiene) are effectively the only reason the app still has content. This is the one item on this list that is losing data today. Design work needed: pick a store (S3/R2/Cloudinary), define a `StorageAdapter` interface (§6 DIP), migrate existing files, keep the DB storing keys rather than paths. Related smaller cleanup: the backend writes **Windows-style backslash paths** into `filePath`, which is why `AudioState.js` has to `.replace(/\\/g, "/")` on the client and why `SongsRoute.js:282` does `filePath.lastIndexOf("\\")` — a `path.posix` normalization at write time fixes both ends. Also add `Cache-Control: max-age` to the `express.static` mount (audio is currently re-validated on every play) and `express.static`'s `fallthrough: false` so a missing file 404s as JSON instead of falling through to the SPA catch-all.
 
-33. **Redesign chat persistence.** Every message is written **twice** — once into the sender's `ChatSchema` doc and once into the receiver's (`chatWebsocket.js:71-125`) — as an unbounded array inside a single document. Two consequences: storage doubles and the two copies can silently diverge (only one of the two writes is awaited, #10); and each doc grows without limit toward the **16 MB BSON ceiling**, at which point that user's chat simply stops working forever. Compounding it, `POST /chat/get/messages` loads a user's _entire_ message array into memory and filters in JS, with no pagination. Correct shape is a separate `Message` collection with `{conversationId, senderId, body, createdAt}`, indexed on `{conversationId, createdAt}`, paginated. `CLAUDE.md` warns to read `ChatsRoute.js` and `chatWebsocket.js` together before touching this — that warning stands; this is the highest-risk item in the document.
+33. **Redesign chat persistence.** Every message is written **twice** — once into the sender's `ChatSchema` doc and once into the receiver's (`chatWebsocket.js:65-119`) — as an unbounded array inside a single document. Two consequences: storage doubles and the two copies can silently diverge (only one of the two writes is awaited, #10); and each doc grows without limit toward the **16 MB BSON ceiling**, at which point that user's chat simply stops working forever. Compounding it, `POST /chat/get/messages` loads a user's _entire_ message array into memory and filters in JS, with no pagination. Correct shape is a separate `Message` collection with `{conversationId, senderId, body, createdAt}`, indexed on `{conversationId, createdAt}`, paginated. `CLAUDE.md` warns to read `ChatsRoute.js` and `chatWebsocket.js` together before touching this — that warning stands; this is the highest-risk item in the document.
 
 34. **Add a test suite and CI.** Zero tests today; both `package.json`s have placeholder `test` scripts. Recommended entry point: `jest` + `supertest` + `mongodb-memory-server`, and write the _first_ tests as regression tests for Tier 0 — e.g. "`POST /api/songs` with a garbage `userToken` returns 400 and the process survives" (#3), "logout clears the cookie with production attributes" (#7), "`playnlikes` under 10 concurrent calls increments exactly 10" (#11). That way the test suite arrives already earning its keep. Then a GitHub Actions workflow running `prettier --check` + tests on PR.
 
@@ -283,13 +324,13 @@ Things that don't exist at all, roughly by how much their absence costs:
 - No tests, no CI (#34). No way to verify any item on this list didn't break something.
 - No input validation library (#26). No output serialization layer either — Mongoose docs are `JSON.stringify`ed straight to the wire, which is why `POST /songs/likedSongs` and friends leak whatever fields the schema happens to have.
 - No transactions anywhere, despite multi-collection writes in `playnlikes` and `songs/add` that can half-succeed and leave orphaned files or inconsistent counters.
-- No graceful shutdown. `SIGTERM` on a Render redeploy kills in-flight requests and open sockets mid-write.
-- No DB connection failure handling: `.catch(error => console.log(error))` and the server **starts listening anyway** — it will happily serve 500s with no indication the database was never reachable.
+- ~~No graceful shutdown.~~ Fixed in `c573f44`: `SIGTERM`/`SIGINT` close Socket.IO, the HTTP server and Mongo.
+- ~~No DB connection failure handling.~~ Fixed in `c573f44`: `listen` waits for `mongoose.connect`, and a failed connection exits the process with code 1.
 
 **Operability**
 
 - No structured logging, no request IDs, no error tracking (#25). Debugging a production report means guessing.
-- No health/readiness endpoint (#29).
+- No health/readiness endpoint (#29, deferred).
 - No `.env.example`, so onboarding requires reading `CLAUDE.md` to discover the four required variables.
 - No `engines` field pinning a Node version; no Dockerfile / reproducible runtime.
 - No metrics, no APM.
@@ -298,7 +339,7 @@ Things that don't exist at all, roughly by how much their absence costs:
 
 - No API documentation of any kind (no OpenAPI/Swagger, no route table in the README — and the README's documented folder structure describes a `controllers/` directory that has never existed).
 - No versioning (`/api/v1`). Any breaking change breaks all deployed clients simultaneously.
-- No consistent 404 for unknown API routes — `app.get("*")` returns `index.html` with a `200` for a typo'd endpoint, so client-side fetch errors surface as JSON parse failures rather than 404s.
+- ~~No consistent 404 for unknown API routes.~~ Fixed in `c573f44`: unmatched `/api/*` requests return a JSON 404 before the SPA catch-all.
 - No pagination contract (#20).
 
 **Product/domain gaps the schemas imply but no code delivers**
@@ -314,7 +355,7 @@ Things that don't exist at all, roughly by how much their absence costs:
 - `mongodb` (`^6.8.0`) is a direct dependency alongside `mongoose`, which bundles its own driver — redundant, removable.
 - `shortid` is deprecated upstream (already in `CLAUDE.md`) → `nanoid`.
 - `multer@1.x` is no longer maintained → `multer@2.x`.
-- `uuid` is used for exactly one thing (chat message ids, `chatWebsocket.js:137`) → `crypto.randomUUID()`, one fewer dependency.
+- `uuid` is used for exactly one thing (chat message ids, `chatWebsocket.js:131`, `:138`) → `crypto.randomUUID()`, one fewer dependency.
 - No `npm audit` in any workflow.
 
 ---
