@@ -1,3 +1,4 @@
+const config = require("../config");
 const express = require("express");
 const Playlist = require("../models/PlaylistSchema");
 const UserSchema = require("../models/UserSchema");
@@ -5,11 +6,26 @@ const Song = require("../models/SongSchema");
 const decodeToken = require("../middlewares/decodeToken");
 const router = express.Router();
 const JWT = require("jsonwebtoken");
-const JWT_SECRET_KEY = process.env.JWT_SECRET_KEY;
+const asyncHandler = require("../middlewares/asyncHandler");
+const { notFound, badRequest } = require("../errors/AppError");
+const JWT_SECRET_KEY = config.jwt.secret;
 
-router.post("/add", decodeToken, async (req, res) => {
+const getOptionalUser = async (token) => {
+  if (!token) return null;
   try {
-    const { name, description, public } = req.body;
+    const { userID } = JWT.verify(token, JWT_SECRET_KEY);
+    return await UserSchema.findById(userID); // null if the user was deleted
+  } catch (err) {
+    if (err instanceof JWT.JsonWebTokenError) return null; // also covers TokenExpiredError
+    throw err; // DB errors etc. still reach errorHandler
+  }
+};
+
+router.post(
+  "/add",
+  decodeToken,
+  asyncHandler(async (req, res) => {
+    const { name, description, public: isPublic } = req.body;
     const requiredFields = { name, description };
 
     // Check if all required fields are present
@@ -25,7 +41,7 @@ router.post("/add", decodeToken, async (req, res) => {
     const newPlaylist = new Playlist({
       name,
       description,
-      public,
+      public: isPublic,
       user: req.user,
     });
     await newPlaylist.save();
@@ -35,36 +51,28 @@ router.post("/add", decodeToken, async (req, res) => {
       message: "Playlist created successfully",
       playlist: newPlaylist,
     });
-  } catch (err) {
-    console.log(err);
-    res.status(500).json({
-      success: false,
-      error: "An error occured while saving the playlist",
-    });
-  }
-});
+  })
+);
 
-router.post("/get/private", decodeToken, async (req, res) => {
-  try {
+router.post(
+  "/get/private",
+  decodeToken,
+  asyncHandler(async (req, res) => {
+    const user = await UserSchema.findById(req.user);
     const query = { user: req.user };
     if (req.body._id) query._id = req.body._id;
     let playlist = await Playlist.find(query);
-    console.log(query);
-    if (playlist.length <= 0)
-      return res
-        .status(400)
-        .json({ success: false, error: "Playlist not found." });
+    if (req.body._id && playlist.length === 0)
+      throw notFound("Playlist not found");
+
     let tempPlaylist = JSON.parse(JSON.stringify(playlist));
     if (req.body._id) {
-      tempPlaylist[0].songs = await Promise.all(
-        tempPlaylist[0].songs.map(async (currSong) => {
-          let song = JSON.parse(
-            JSON.stringify(await Song.findById(currSong._id))
-          );
-          if (req.body.userToken) {
-            const token = JWT.verify(req.body.userToken, JWT_SECRET_KEY);
-            const user = await UserSchema.findById(token.userID);
-            const userFavourites = user.favourites;
+      tempPlaylist[0].songs = (
+        await Promise.all(
+          tempPlaylist[0].songs.map(async (currSong) => {
+            let song = await Song.findById(currSong._id).lean();
+            if (!song) return null;
+            const userFavourites = user?.favourites || [];
 
             const check = userFavourites.some(
               (favourite) =>
@@ -73,81 +81,88 @@ router.post("/get/private", decodeToken, async (req, res) => {
             if (check) {
               song.liked = true;
             }
-          }
-          return song;
-        })
-      );
+            return song;
+          })
+        )
+      ).filter(Boolean);
     }
     const total = tempPlaylist.length;
     res.status(200).json({ success: true, total, playlist: tempPlaylist });
-  } catch (error) {
-    console.log(error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
+  })
+);
 
-router.post("/get/public", async (req, res) => {
-  try {
+router.post(
+  "/get/public",
+  asyncHandler(async (req, res) => {
     const query = { public: true };
     if (req.body._id) query._id = req.body._id;
     let playlist = await Playlist.find(query);
+    if (req.body._id && playlist.length === 0) {
+      throw notFound("Playlist not found.");
+    }
     let tempPlaylist = JSON.parse(JSON.stringify(playlist));
+
     if (req.body._id) {
-      tempPlaylist[0].songs = await Promise.all(
-        tempPlaylist[0].songs.map(async (currSong) => {
-          let song = JSON.parse(
-            JSON.stringify(await Song.findById(currSong._id))
-          );
-          if (req.body.userToken) {
-            const token = JWT.verify(req.body.userToken, JWT_SECRET_KEY);
-            const user = await UserSchema.findById(token.userID);
-            const userFavourites = user.favourites;
+      const user = await getOptionalUser(req.body.userToken);
+      tempPlaylist[0].songs = (
+        await Promise.all(
+          tempPlaylist[0].songs.map(async (currSong) => {
+            let song = await Song.findById(currSong._id).lean();
+            if (!song) return null;
+            if (user) {
+              const userFavourites = user.favourites;
 
-            const check = userFavourites.some(
-              (favourite) =>
-                favourite._id.equals(song._id) && favourite.category === "Song"
-            );
-            if (check) {
-              song.liked = true;
+              const check = userFavourites.some(
+                (favourite) =>
+                  favourite._id.equals(song._id) &&
+                  favourite.category === "Song"
+              );
+              if (check) {
+                song.liked = true;
+              }
             }
-          }
 
-          return song;
-        })
-      );
+            return song;
+          })
+        )
+      ).filter(Boolean);
     }
     const total = tempPlaylist.length;
     res.status(200).json({ success: true, total, playlist: tempPlaylist });
-  } catch (error) {
-    console.log(error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
+  })
+);
 
-router.put("/update", decodeToken, async (req, res) => {
-  try {
-    let playlist = await Playlist.findById(req.body._id);
+router.put(
+  "/update",
+  decodeToken,
+  asyncHandler(async (req, res) => {
+    let playlist = await Playlist.findOne({
+      _id: req.body._id,
+      user: req.user,
+    });
     if (!playlist) {
-      return res.status(404).json({ error: "Playlist not found" });
-    }
-    if (playlist.user.toString() !== req.user.toString()) {
-      return res
-        .status(401)
-        .json({ error: "Unauthorized access is not allowed" });
+      throw notFound("Playlist not found");
     }
 
     // Destructure the fields you want to update from req.body
-    const { name, description, public, playedCount, likes, songs } = req.body;
+    const {
+      name,
+      description,
+      public: isPublic,
+      playedCount,
+      likes,
+      songs,
+    } = req.body;
 
     // Update the fields only if they exist in req.body
     if (name) playlist.name = name;
     if (description) playlist.description = description;
-    if (public !== undefined) playlist.public = public; // Allow setting to false
+    if (isPublic !== undefined) playlist.public = isPublic; // Allow setting to false
     if (playedCount) {
       if (playedCount > playlist.playedCount)
         playlist.playedCount = playedCount;
       else {
-        console.log("Given Playlist count is less than the actual one.");
+        throw badRequest("Given Playlist count is less than the actual one.");
       }
     }
     if (likes) playlist.likes = likes;
@@ -181,27 +196,17 @@ router.put("/update", decodeToken, async (req, res) => {
       message: "Playlist updated successfully",
       playlist: updatedPlaylist,
     });
-  } catch (err) {
-    console.error(err);
-    res
-      .status(500)
-      .json({ error: "Some error occurred while updating the playlist" });
-  }
-});
+  })
+);
 
-router.delete("/update/song", decodeToken, async (req, res) => {
-  try {
+router.delete(
+  "/update/song",
+  decodeToken,
+  asyncHandler(async (req, res) => {
     const { playlistID, songID } = req.body;
-    let playlist = await Playlist.findById(playlistID);
+    let playlist = await Playlist.findOne({ _id: playlistID, user: req.user });
     if (!playlist) {
-      return res
-        .status(404)
-        .json({ success: false, error: "No playlist found" });
-    }
-    if (playlist.user.toString() !== req.user.toString()) {
-      return res
-        .status(401)
-        .json({ success: false, error: "Unauthorized access is not allowed" });
+      throw notFound("Playlist not found");
     }
 
     let tempSongs = playlist.songs.filter(
@@ -215,43 +220,26 @@ router.delete("/update/song", decodeToken, async (req, res) => {
       success: true,
       message: "Song successfully deleted from the playlist.",
     });
-  } catch (err) {
-    console.log({ user: req.user, error: err });
-    res.status(500).json({
-      success: false,
-      error: "Some error occured",
-    });
-  }
-});
+  })
+);
 
-router.delete("/delete", decodeToken, async (req, res) => {
-  try {
+router.delete(
+  "/delete",
+  decodeToken,
+  asyncHandler(async (req, res) => {
     const { _id } = req.body;
-    const playlist = await Playlist.findById(_id);
 
-    if (!playlist) {
-      return res
-        .status(404)
-        .json({ success: false, error: "No playlist found" });
-    }
-    if (playlist.user.toString() !== req.user.toString()) {
-      return res
-        .status(401)
-        .json({ success: false, error: "Unauthorized access is not allowed" });
-    }
-    let deletedPlaylist = await Playlist.findByIdAndDelete(_id);
+    let deletedPlaylist = await Playlist.findOneAndDelete({
+      _id,
+      user: req.user,
+    });
+    if (!deletedPlaylist) throw notFound("Playlist not found");
     return res.status(200).json({
       success: true,
       message: "Playlist has been successfully deleted",
       deletedPlaylist,
     });
-  } catch (err) {
-    console.log(err);
-    res.status(500).json({
-      success: false,
-      error: "Some error occured",
-    });
-  }
-});
+  })
+);
 
 module.exports = router;
