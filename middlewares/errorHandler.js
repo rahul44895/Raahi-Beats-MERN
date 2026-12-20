@@ -4,6 +4,7 @@ const {
   removeUploadedFile,
   removeUploadedFiles,
 } = require("../Utils/fileCleanup");
+const JWT = require("jsonwebtoken");
 
 // Terminal error middleware: turns anything thrown or passed to next(err) into
 // one consistent response shape, and cleans up orphaned uploads on the way out.
@@ -37,6 +38,11 @@ const errorHandler = async (err, req, res, next) => {
       .json({ success: false, error: err.message });
   }
 
+  if (err instanceof JWT.JsonWebTokenError) {
+    return res
+      .status(401)
+      .json({ success: false, error: "Session expired. Please log in again." });
+  }
   // Anything reaching here is an unexpected bug, not an anticipated failure.
   // Log it in full for diagnosis but return a generic message: raw error text
   // can leak schema names, file paths, or driver internals to the client.
