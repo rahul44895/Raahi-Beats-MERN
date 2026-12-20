@@ -24,24 +24,24 @@ import ProtectedRoute from "./Components/ProtectedRoute";
 // Every other route is lazy so its code only downloads when actually visited.
 const LoginPage = lazy(() => import("./Components/Authentication/LoginPage"));
 const SignUp = lazy(() => import("./Components/Authentication/SignUp"));
-const SongDetailsPage = lazy(() =>
-  import("./Components/SongDetailsPage/SongDetailsPage")
+const SongDetailsPage = lazy(
+  () => import("./Components/SongDetailsPage/SongDetailsPage")
 );
 const AllSongs = lazy(() => import("./Components/Home/Sections/AllSongs"));
 const Artists = lazy(() => import("./Components/Artists/Artists"));
-const ParticularArtist = lazy(() =>
-  import("./Components/Artists/ParticularArtist")
+const ParticularArtist = lazy(
+  () => import("./Components/Artists/ParticularArtist")
 );
-const PlaylistMain = lazy(() =>
-  import("./Components/PlaylistPage/PlaylistMain")
+const PlaylistMain = lazy(
+  () => import("./Components/PlaylistPage/PlaylistMain")
 );
-const PlaylistDetails = lazy(() =>
-  import("./Components/PlaylistPage/PlaylistDetails")
+const PlaylistDetails = lazy(
+  () => import("./Components/PlaylistPage/PlaylistDetails")
 );
 const SearchPage = lazy(() => import("./Components/SearchPage/SearchPage"));
 const ChatApp = lazy(() => import("./Components/ChatApplication/ChatApp"));
-const LikedSongsPage = lazy(() =>
-  import("./Components/LikedSongsPage/LikedSongsPage")
+const LikedSongsPage = lazy(
+  () => import("./Components/LikedSongsPage/LikedSongsPage")
 );
 
 const routeLoadingFallback = (
@@ -128,21 +128,6 @@ function App() {
     }
   }, []);
 
-  // SEND DEVICE DIMENSIONS TO BACKEND
-  useEffect(() => {
-    const temp = async () => {
-      await fetch(`${process.env.REACT_APP_HOST}/deviceDetails`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          height: window.innerHeight,
-          width: window.innerWidth,
-        }),
-      });
-    };
-    temp();
-  }, []);
-
   return (
     <AlertState>
       <AuthenticationState>
@@ -170,79 +155,85 @@ function App() {
                           }}
                         >
                           <Suspense fallback={routeLoadingFallback}>
-                          <Routes>
-                            <Route exact path="/" element={<Home />} />
-                            <Route
-                              path="/song/:songName/:songID"
-                              element={<SongDetailsPage />}
-                            />
-                            <Route
-                              exact
-                              path="/login"
-                              element={<LoginPage />}
-                            />
-                            <Route exact path="/signup" element={<SignUp />} />
-                            <Route
-                              exact
-                              path="/allsongs"
-                              element={<AllSongs />}
-                            />
-                            <Route
-                              exact
-                              path="/artists"
-                              element={<Artists />}
-                            />
-                            <Route
-                              exact
-                              path="/artists/:artistName/:artistID"
-                              element={<ParticularArtist />}
-                            />
-                            <Route
-                              exact
-                              path="/playlist"
-                              element={<PlaylistMain />}
-                            />
-                            <Route
-                              exact
-                              path="/playlist/:playlistID"
-                              element={<PlaylistDetails />}
-                            />
-                            <Route
-                              exact
-                              path="/search/:searchQuery"
-                              element={<SearchPage />}
-                            />
-                            <Route
-                              exact
-                              path="/chat"
-                              element={<ProtectedRoute element={<ChatApp />} />}
-                            />
+                            <Routes>
+                              <Route exact path="/" element={<Home />} />
+                              <Route
+                                path="/song/:songName/:songID"
+                                element={<SongDetailsPage />}
+                              />
+                              <Route
+                                exact
+                                path="/login"
+                                element={<LoginPage />}
+                              />
+                              <Route
+                                exact
+                                path="/signup"
+                                element={<SignUp />}
+                              />
+                              <Route
+                                exact
+                                path="/allsongs"
+                                element={<AllSongs />}
+                              />
+                              <Route
+                                exact
+                                path="/artists"
+                                element={<Artists />}
+                              />
+                              <Route
+                                exact
+                                path="/artists/:artistName/:artistID"
+                                element={<ParticularArtist />}
+                              />
+                              <Route
+                                exact
+                                path="/playlist"
+                                element={<PlaylistMain />}
+                              />
+                              <Route
+                                exact
+                                path="/playlist/:playlistID"
+                                element={<PlaylistDetails />}
+                              />
+                              <Route
+                                exact
+                                path="/search/:searchQuery"
+                                element={<SearchPage />}
+                              />
+                              <Route
+                                exact
+                                path="/chat"
+                                element={
+                                  <ProtectedRoute element={<ChatApp />} />
+                                }
+                              />
 
-                            <Route
-                              exact
-                              path="/liked"
-                              element={<LikedSongsPage />}
-                            />
+                              <Route
+                                exact
+                                path="/liked"
+                                element={<LikedSongsPage />}
+                              />
 
-                            <Route
-                              path="*"
-                              element={
-                                <div
-                                  className="homeContainer"
-                                  style={{
-                                    height: "100vh",
-                                    display: "flex",
-                                    justifyContent: "center",
-                                    alignItems: "center",
-                                    flexDirection: "column",
-                                  }}
-                                >
-                                  <h1>404</h1>
-                                  <h3>PAGE NOT_FOUND</h3>
-                                </div>
-                              }
-                            />
-                          </Routes>
+                              <Route
+                                path="*"
+                                element={
+                                  <div
+                                    className="homeContainer"
+                                    style={{
+                                      height: "100vh",
+                                      display: "flex",
+                                      justifyContent: "center",
+                                      alignItems: "center",
+                                      flexDirection: "column",
+                                    }}
+                                  >
+                                    <h1>404</h1>
+                                    <h3>PAGE NOT_FOUND</h3>
+                                  </div>
+                                }
+                              />
+                            </Routes>
                           </Suspense>
 
                           <div

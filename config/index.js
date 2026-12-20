@@ -59,6 +59,17 @@ const config = Object.freeze({
     secure: isProdLike,
     sameSite: isProdLike ? "none" : "lax",
   }),
+
+  cors: Object.freeze({
+    origin: [
+      "http://localhost:3000",
+      "http://127.0.0.1:3000",
+      "http://192.168.1.6:3000",
+      "http://192.168.29.135:3000",
+      "http://localhost:8000",
+    ],
+    credentials: true,
+  }),
 });
 
 module.exports = config;

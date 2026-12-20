@@ -1,22 +1,16 @@
 const { Server } = require("socket.io");
 const JWT = require("jsonwebtoken");
 const UserSchema = require("../models/UserSchema");
-const ContactsSchema = require("../models/ContactsSchema");
 const ChatSchema = require("../models/ChatSchema");
-const JWT_SECRET_KEY = process.env.JWT_SECRET_KEY;
 const { v4: uuid } = require("uuid");
+const config = require("../config");
 
 const chatWebsocket = (server) => {
   const io = new Server(server, {
     cors: {
-      origin: [
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://192.168.1.6:3000",
-        "http://localhost:8000",
-      ],
+      origin: config.cors.origin,
       methods: ["GET", "POST"],
-      credentials: true,
+      credentials: config.cors.credentials,
     },
   });
 
@@ -31,7 +25,7 @@ const chatWebsocket = (server) => {
           error: "Login is required.",
         });
       }
-      const decodedToken = JWT.verify(token, JWT_SECRET_KEY)?.userID;
+      const decodedToken = JWT.verify(token, config.jwt.secret)?.userID;
       const existingUser = await UserSchema.findById(decodedToken);
       if (!existingUser) {
         return chatNameSpace.to(socket.id).emit("registerResponse", {
@@ -146,5 +140,7 @@ const chatWebsocket = (server) => {
       });
     });
   });
+
+  return io;
 };
 module.exports = chatWebsocket;
