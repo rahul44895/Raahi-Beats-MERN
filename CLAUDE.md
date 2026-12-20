@@ -47,8 +47,9 @@ Layering is mid-migration. The **user domain** is split into `controllers/user.c
 - `models/` — Mongoose schemas: `UserSchema`, `SongSchema`, `ArtistSchema`, `PlaylistSchema`, `ChatSchema`, `ContactsSchema`.
 - `middlewares/` — `decodeToken.js` (JWT cookie → `req.user`, applied selectively per-route, not globally), `multer.js` (song/artist file storage), `UserFileUpload.js` (avatar upload).
 - `websocket/chatWebsocket.js` — Socket.IO server mounted at namespace `/api/chatnamespace`, handles `register` (bind socket id to a `ChatSchema` doc by user email) and `private-message` (persists to both sender's and receiver's `ChatSchema` doc, relays live if the receiver's socket is known).
-- `Utils/DeleteFile.js` — old upload cleanup helper with an `else if` bug that leaves files behind. Now used only by `ArtistsRoute.js`; new code should throw and let `errorHandler` clean up via `Utils/fileCleanup.js`.
-- **Error-handling pattern for route handlers**: wrap each handler in `asyncHandler`, don't write `try/catch`, and `throw` an `AppError` helper (`badRequest`, `notFound`, …) for expected failures. The global `errorHandler` formats the response as `{ success: false, error }`, deletes any uploaded files, and maps JWT errors to 401. Done so far for `UsersRoute` and `SongsRoute`.
+- `Utils/fileCleanup.js` — the only upload-cleanup helper (the old `Utils/DeleteFile.js` was deleted in `350cdd1`). Route code shouldn't call it directly: throw, and `errorHandler` calls it.
+- **Error-handling pattern for route handlers**: wrap each handler in `asyncHandler`, don't write `try/catch`, and `throw` an `AppError` helper (`badRequest`, `notFound`, `conflict`, …) for expected failures. The global `errorHandler` formats the response as `{ success: false, error }`, deletes any uploaded files, and maps JWT errors to 401. Done so far for `UsersRoute`, `SongsRoute` and `ArtistsRoute`.
+- **User input in `$regex`** must go through `escapeRegex(...)` (currently defined in both `SongsRoute.js` and `ArtistsRoute.js`). Duplicate-name checks anchor it with `^…$` so they match the whole name, not a substring. Exact-match fields like `shortenURL` are not escaped.
 - **Optional identity on read endpoints**: `SongsRoute.js`'s `getOptionalUser(token)` treats a missing, invalid or expired token (or a deleted user) as anonymous and returns `null`. Use the same approach elsewhere instead of calling `JWT.verify` directly on `req.body.userToken`.
 - `uploads/` — local disk storage for song/artist/user media, served statically at `/api/uploads`. **This directory is committed to git** (252 binary files).
 
@@ -78,9 +79,9 @@ Captured from a full-codebase read on 2026-07-27, before any refactor work start
 
 - Auth cookie (`token`) is set with `httpOnly: false` (now in `Utils/authCookies.js`) — readable/stealable via JS, defeats the point of an httpOnly session cookie. Blocked on frontend work: four client files read the cookie directly (see backend backlog §4.0).
 - `SongsRoute` and `ArtistsRoute` add/delete endpoints have no auth middleware — anyone can create/delete songs and artists without logging in.
-- ~~`SongsRoute.js`'s root `POST /` handler has no top-level `try/catch`; an invalid `userToken` crashes the server.~~ **Fixed (commit `95aedda`)**: all `SongsRoute` handlers use `asyncHandler`, and bad tokens are treated as anonymous. **Still open:** `ArtistsRoute.js`'s `DELETE /delete/songs` has no `try/catch` and can still crash the process.
+- ~~`SongsRoute.js`'s root `POST /` handler has no top-level `try/catch`; an invalid `userToken` crashes the server.~~ **Fixed (commit `95aedda`)**: all `SongsRoute` handlers use `asyncHandler`, and bad tokens are treated as anonymous. The other crash path, `ArtistsRoute`'s `DELETE /delete/songs`, was deleted in `350cdd1` along with the broken `PUT /update/artists/songs`.
 - No rate limiting anywhere (login is brute-forceable), no CSRF protection despite cookie-based auth, no `helmet`.
-- ~~The error-handling middleware in `index.js` is registered _before_ the routes.~~ **Fixed (commit `c573f44`)**: `middlewares/errorHandler.js` is now the last global middleware. Still open: four routers (`ArtistsRoute`, `PlaylistRoute`, `ChatsRoute`, `UtilsRoute`) don't wrap handlers in `asyncHandler` yet, so most of their async errors never reach `next(err)`, and `ChatsRoute.js`'s own per-router error middleware is still dead.
+- ~~The error-handling middleware in `index.js` is registered _before_ the routes.~~ **Fixed (commit `c573f44`)**: `middlewares/errorHandler.js` is now the last global middleware. Still open: three routers (`PlaylistRoute`, `ChatsRoute`, `UtilsRoute`) don't wrap handlers in `asyncHandler` yet, so most of their async errors never reach `next(err)`, and `ChatsRoute.js`'s own per-router error middleware is still dead.
 - `ChatsRoute.js` builds its router with `express()` (a full app instance) instead of `express.Router()`.
 - Mongoose `ref` name mismatches: `ArtistSchema.songs[]` refs `"Songs"` (registered model is `"Song"`); `ChatSchema.user` refs `"Users"` (registered model is `"User"`) — `populate()` would silently fail if ever used.
 
@@ -105,11 +106,7 @@ Captured from a full-codebase read on 2026-07-27, before any refactor work start
 
 - No API/service layer — raw `fetch` duplicated across every Context provider and some components directly (e.g. `ChatArea.jsx`, `ContactsArea.jsx`).
 - No centralized user/auth state — components read `Cookies.get("token")`/`Cookies.get("user")` ad hoc; synced via a manual `window.dispatchEvent(new Event("cookies"))` hack in `Navbar.jsx`.
-- ```12 components duplicate an identical "read `.navbar` offsetHeight" `useEffect`; the `window.innerWidth < 1000` mobile breakpoint is hardcoded independently in 5+ files.~~ **Fixed**: `client/src/hooks/{useNavbarHeight,useIsMobile,useElementHeight}.js` replace all of these (commit `e8b4a35`) — see `docs/frontend-optimization-backlog.md` #7-9.
-
-  ```
-
-  ```
+- ~~About 12 components duplicate an identical "read `.navbar` offsetHeight" `useEffect`; the `window.innerWidth < 1000` mobile breakpoint is hardcoded independently in 5+ files.~~ **Fixed**: `client/src/hooks/{useNavbarHeight,useIsMobile,useElementHeight}.js` replace all of these (commit `e8b4a35`) — see `docs/frontend-optimization-backlog.md` #7-9.
 
 - `AudioState`'s context value is still a large object rebuilt every render with no `useMemo` — **deliberately deferred**, tracked as its own follow-up (not yet scheduled) since it touches every one of its ~11 exposed functions, not a quick fix. Every _other_ context provider (`Playlist`, `Share`, `Alert`, `Artist`, `Authentication`) is now memoized, and `SongCardXL`/`SongCardMedium` are wrapped in `React.memo` (commits `83e39d2`, `2052ec9`, `15c583e`) — but those cards (and anything else reading `AudioContext`) still re-render on any `AudioState` change (volume, queue, loop) until that provider itself is memoized.
 - Commented-out dead code: `Seekbar.jsx`'s was removed during the seekbar rewrite (commit `32bfbed`). Still present: `SongDetailsPage.jsx`'s commented `<table>` block, `FullScreen.jsx`'s commented old loop UI (`SlLoop` — note the _import_ was already removed as dead in commit `15c583e`, just not the JSX block itself), and `HomePage.jsx`'s orphaned "Most Liked Song..." literal text.
