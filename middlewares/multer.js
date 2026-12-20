@@ -36,7 +36,12 @@ const storage = multer.diskStorage({
   },
 });
 
+const limits = {
+  fileSize: 20 * 1024 * 1024, // songs;
+  files: 2, // coverImage + filePath
+};
+
 // Initialize Multer with storage configuration
-const upload = multer({ storage: storage });
+const upload = multer({ storage: storage, limits });
 
 module.exports = upload;
