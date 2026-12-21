@@ -138,22 +138,6 @@ const SongState = (props) => {
     [host, showAlert]
   );
 
-  const updateSong = useCallback(
-    async ({ songID, details }) => {
-      try {
-        const response = await fetch(`${host}/songs/update`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ _id: songID, details }),
-        });
-        await response.json();
-      } catch (error) {
-        console.log(error);
-      }
-    },
-    [host]
-  );
-
   const fetchLikedSongs = useCallback(async () => {
     try {
       let userToken = Cookies.get("token");
@@ -182,7 +166,6 @@ const SongState = (props) => {
         songDetails,
         setSongDetails,
         updatePlayDetails,
-        updateSong,
         fetchLikedSongs,
       }}
     >

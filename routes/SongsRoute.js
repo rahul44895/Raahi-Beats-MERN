@@ -359,42 +359,6 @@ router.put(
   })
 );
 
-//update song duration
-router.put(
-  "/update",
-  asyncHandler(async (req, res) => {
-    const { _id, details } = req.body;
-    if (!_id) {
-      return res
-        .status(400)
-        .json({ success: false, error: "Song id is required." });
-    }
-    if (!details) {
-      return res.status(400).json({
-        success: false,
-        error: "Song details to be updated are required.",
-      });
-    }
-    const { duration } = details;
-    const updateDetails = {};
-    if (duration) updateDetails.duration = duration;
-
-    const updatedSong = await SongsSchema.findByIdAndUpdate(
-      _id,
-      { $set: updateDetails },
-      { new: true }
-    );
-    if (!updatedSong) {
-      return res.status(404).json({ success: false, error: "Song not found." });
-    }
-    return res.status(200).json({
-      success: true,
-      message: "Song updated successfully.",
-      song: updatedSong,
-    });
-  })
-);
-
 // update the artist IDs in all the songs
 router.put(
   "/update/songs/artists",

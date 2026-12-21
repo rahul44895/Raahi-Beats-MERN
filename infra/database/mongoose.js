@@ -42,6 +42,10 @@ class MongoDatabase {
     }
     return MongoDatabase.#instance;
   }
+  isConnected() {
+    return mongoose.connection.readyState === 1;
+  }
+
   async connect() {
     await mongoose.connect(this.#uri, {
       dbName: this.#name,

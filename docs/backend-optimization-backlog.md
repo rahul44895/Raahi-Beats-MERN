@@ -111,7 +111,7 @@ Cross-referenced all 30 backend routes against every `${host}/…` call in `clie
 
 ### Consumed by the client (21)
 
-`POST /users/signup` · `POST /users/login` · `GET /users/logout` · `POST /songs` · `POST /songs/get/newrelease` · `POST /songs/get/oldsongs` · `POST /songs/likedSongs` · `PUT /songs/update` · `PUT /songs/update/playnlikes` · `POST /artists/` · `POST /playlist/{add,get/public,get/private,update,delete,update/song}` · `POST /utils/share-link` · `GET /chat/get` · `POST /chat/add` · `POST /chat/get/messages` · `POST /deviceDetails`
+`POST /users/signup` · `POST /users/login` · `GET /users/logout` · `POST /songs` · `POST /songs/get/newrelease` · `POST /songs/get/oldsongs` · `POST /songs/likedSongs` · ~~`PUT /songs/update`~~ (deleted 2026-12-21) · `PUT /songs/update/playnlikes` · `POST /artists/` · `POST /playlist/{add,get/public,get/private,update,delete,update/song}` · `POST /utils/share-link` · `GET /chat/get` · `POST /chat/add` · `POST /chat/get/messages` · `POST /deviceDetails`
 
 ### Orphaned — no client call site (9)
 
@@ -245,6 +245,14 @@ Items **advanced**: #22 (`getOptionalUser` done, `.some()` loops remain in 4 han
 
 Items **advanced**: #21, #22, #13, #30.
 
+**2026-12-21 — `GET /api/health` added; `PUT /songs/update` removed.** Rahul implemented this himself from review suggestions.
+
+- `GET /api/health` in `index.js`, registered before the routers with no login. It returns **200** `{ success: true, db: "connected" }` or **503** `{ success: false, db: "disconnected" }`. It uses a new synchronous `isConnected()` on the `MongoDatabase` singleton that reads `mongoose.connection.readyState === 1`. The first draft used the private `#connected` flag (set once, never cleared) behind an `async` method, whose Promise is always truthy, so it reported healthy with the database down. Verified across the database states: before connecting 503, connected 200, after disconnecting 503.
+- A temporary self-ping was drafted alongside it and **dropped before commit** (it sent `POST` to a `GET` route, had no `.catch`, and pinged production from every environment). Keeping the server awake is left to an external monitor, per #29.
+- **Deleted** `PUT /songs/update` and its only caller. `AudioState.play()` called it on every play, through `SongState.updateSong`, to save the browser-measured `duration`. Anyone could call it and set any song's duration, and by now it only rewrote values that already existed (92 of 93 songs have a duration). Client and server changes are in the same commit, so no deployed client calls the missing route. Consequence: `duration` is no longer filled in after upload. "Love Me" and future uploads show "Unknown" in `FullScreen` until `/songs/add` computes it (e.g. `music-metadata`; check its module format first, as with `nanoid`) or `FullScreen` reads `AudioContext`'s live `duration`.
+
+Items **closed**: #29 (an external monitor still needs to be configured). Items **advanced**: #1 (one less unauthenticated write endpoint).
+
 **Bug found while reviewing (not yet fixed): `POST /artists/add` always fails.** `ArtistSchema.shortenURL` is `required: true`, but `/artists/add` never sets it, so every save throws a Mongoose `ValidationError` (now a generic 500). It predates this refactor; the deleted `GET /short-link/artists` was probably the workaround. `SongsRoute`'s `PUT /update/songs/artists` has the same problem when it creates an artist. Planned fix: a shared `Utils/slug.js` `makeSlug(name)` using Node's `crypto` (`randomBytes(6).toString("base64url")`), used by every place that creates a song or artist. That also removes the deprecated `shortid` dependency. (Not `nanoid`: its current major version only supports ES modules, and this backend uses `require`.)
 
 ### 4.1 Tier 0 — crash vectors & security (do these first)
@@ -337,7 +345,7 @@ Items **advanced**: #21, #22, #13, #30.
 28. **Convert the mutating reads from `POST` to `GET`.** `POST /songs`, `POST /songs/get/newrelease`, `POST /songs/get/oldsongs`, `POST /songs/likedSongs`, `POST /artists/`, `POST /playlist/get/*` are all pure reads sent as `POST` — because they pass `userToken` in the _body_. The token is already in an httpOnly-able cookie; `decodeToken` (or the optional variant from §6/ISP) can read it from there, freeing these to be `GET`s that browsers, CDNs, and `ETag`/`Cache-Control` can actually cache (#30). Touches the frontend too, so it's a coordinated change.
     Pairs naturally with #35: once `liked` flags leave the song responses, those responses are identical for every user and can be cached outright.
 
-29. **Add a real health endpoint and fix the self-ping.** The `setInterval` keep-alive (`index.js:35`) hits `/`, which serves `index.html` — it proves nothing about Mongo or the app. Add `GET /api/health` that checks `mongoose.connection.readyState`, and move the keep-alive out of application code into an external cron/uptime monitor (already flagged in `CLAUDE.md` as a hosting hack baked into app code). Note it also currently pings the **hardcoded production URL from every environment**, including localhost.
+29. ~~**Add a real health endpoint and fix the self-ping.**~~ **Closed (2026-12-21):** `GET /api/health` reports `readyState` as 200/503 (see the progress log). **Remaining, outside the code:** point an external uptime monitor (UptimeRobot, cron-job.org, Better Stack) at `https://raahi-beats-mern.onrender.com/api/health` every 5–10 minutes. That keeps the free tier awake and alerts on a 503. Original note: The `setInterval` keep-alive (`index.js:35`) hits `/`, which serves `index.html` — it proves nothing about Mongo or the app. Add `GET /api/health` that checks `mongoose.connection.readyState`, and move the keep-alive out of application code into an external cron/uptime monitor (already flagged in `CLAUDE.md` as a hosting hack baked into app code). Note it also currently pings the **hardcoded production URL from every environment**, including localhost.
     **Half done, rest deferred by decision (2026-12-20):** the self-ping was deleted in `c573f44`. Rahul chose **not** to add `/api/health` yet. Until it exists and an external monitor calls it, Render's free tier will sleep the server after about 15 minutes idle, and the next visitor waits through a cold start.
 
 ### 4.4 Tier 3 — structural, needs design first
@@ -436,7 +444,7 @@ Things that don't exist at all, roughly by how much their absence costs:
 **Operability**
 
 - No structured logging, no request IDs, no error tracking (#25). Debugging a production report means guessing.
-- No health/readiness endpoint (#29, deferred).
+- ~~No health/readiness endpoint (#29, deferred).~~ `GET /api/health` added 2026-12-21. No external monitor calls it yet.
 - No `.env.example`, so onboarding requires reading `CLAUDE.md` to discover the four required variables.
 - No `engines` field pinning a Node version; no Dockerfile / reproducible runtime.
 - No metrics, no APM.

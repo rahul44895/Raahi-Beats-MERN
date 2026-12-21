@@ -17,6 +17,12 @@ if (isProdLike) {
   app.set("trust proxy", 1);
 }
 
+app.get("/api/health", (req, res) => {
+  const dbUp = mongo.isConnected();
+  res
+    .status(dbUp ? 200 : 503)
+    .json({ success: dbUp, db: dbUp ? "connected" : "disconnected" });
+});
 app.use("/api/uploads", express.static(path.join(__dirname, "uploads")));
 app.use("/api/users", require("./routes/UsersRoute.js"));
 app.use("/api/songs", require("./routes/SongsRoute.js"));
