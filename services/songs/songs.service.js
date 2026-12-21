@@ -23,7 +23,7 @@ class SongsService {
     return searchQuery;
   }
 
-  #markLiked(songs, user) {
+  markLiked(songs, user) {
     if (user) {
       const likedIds = new Set(
         user.favourites
@@ -34,6 +34,7 @@ class SongsService {
         if (likedIds.has(String(song._id))) song.liked = true;
       }
     }
+    return songs;
   }
   async list({
     user,
@@ -51,6 +52,19 @@ class SongsService {
         { $skip: (page - 1) * limit },
         { $limit: limit },
         {
+          $project: {
+            title: 1,
+            artists: 1,
+            album: 1,
+            releaseDate: 1,
+            duration: 1,
+            filePath: 1,
+            coverImage: 1,
+            shortenURL: 1,
+            playCount: 1,
+          },
+        },
+        {
           $lookup: {
             from: ArtistSchema.collection.name,
             localField: "artists._id",
@@ -63,7 +77,7 @@ class SongsService {
       SongsSchema.countDocuments(match),
     ]);
 
-    this.#markLiked(songs, user);
+    this.markLiked(songs, user);
     return { total, songs, hasMore: page * limit < total };
   }
 }

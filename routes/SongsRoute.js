@@ -227,9 +227,9 @@ router.post(
   "/likedSongs",
   optionalAuth,
   asyncHandler(async (req, res) => {
-    let user = req.optionalUser;
-    let result = {};
-    let songs = await SongsSchema.aggregate([
+    const user = req.optionalUser;
+    const result = {};
+    const songs = await SongsSchema.aggregate([
       {
         $addFields: {
           score: {
@@ -240,54 +240,49 @@ router.post(
           },
         },
       },
-      { $sort: { score: -1 } },
+      { $sort: { score: -1, _id: -1 } },
       { $limit: 10 },
-    ]).sort({ title: 1 });
+      {
+        $project: {
+          title: 1,
+          artists: 1,
+          album: 1,
+          releaseDate: 1,
+          duration: 1,
+          filePath: 1,
+          coverImage: 1,
+          shortenURL: 1,
+          playCount: 1,
+        },
+      },
+      {
+        $lookup: {
+          from: ArtistSchema.collection.name,
+          localField: "artists._id",
+          foreignField: "_id",
+          pipeline: [{ $project: { name: 1, shortenURL: 1 } }],
+          as: "artists",
+        },
+      },
+      { $sort: { title: 1, _id: -1 } },
+    ]);
 
-    let tempArr = JSON.parse(JSON.stringify(songs));
-    if (user) {
-      const userFavourites = user.favourites;
-      for (let currSong of tempArr) {
-        const check = userFavourites.some(
-          (favourite) =>
-            favourite._id.equals(currSong._id) && favourite.category === "Song"
-        );
-        if (check) {
-          currSong.liked = true;
-        }
-      }
-    }
-    for (const currSong of tempArr) {
-      currSong.artists = await Promise.all(
-        currSong.artists.map(async (currArtist) => {
-          let temp = await ArtistSchema.findById(currArtist._id);
-          return temp;
-        })
-      );
-    }
-    result.songs = tempArr;
+    result.songs = songsService.markLiked(songs, user);
 
     // SONGS LIKED BY PARTICULAR USER
     if (user) {
-      const userFavourites = user.favourites;
+      const userFavourites = user.favourites
+        .filter((f) => f.category === "Song")
+        .map((f) => f._id);
 
-      const userLikedSongs = await SongsSchema.find({
-        _id: { $in: userFavourites.map((fav) => fav._id) },
-      }).sort({ title: 1 });
-      let tempArr = JSON.parse(JSON.stringify(userLikedSongs));
-      for (let currSong of tempArr) {
-        currSong.liked = true;
-      }
-      for (const currSong of tempArr) {
-        currSong.artists = await Promise.all(
-          currSong.artists.map(async (currArtist) => {
-            let temp = await ArtistSchema.findById(currArtist._id);
-            return temp;
-          })
-        );
-      }
-
-      result.userLiked = tempArr;
+      const { songs: likedSongs } = await songsService.list({
+        user,
+        limit: 500,
+        filter: {
+          _id: { $in: userFavourites },
+        },
+      });
+      result.userLiked = likedSongs;
     }
     res.status(200).json({
       success: true,
