@@ -16,9 +16,10 @@ const ArtistSchema = require("../models/ArtistSchema");
 const asyncHandler = require("../middlewares/asyncHandler");
 const { badRequest } = require("../errors/AppError");
 const { escapeRegex } = require("../Utils/utilities");
-const { optionalAuth } = require("../middlewares/decodeToken");
+const { optionalAuth, decodeToken } = require("../middlewares/decodeToken");
 const songsService = require("../services/songs/songs.service");
 const { validateQuery } = require("../validators/songs.validator");
+const mongoose = require("mongoose");
 
 // Environment variables
 const JWT_SECRET_KEY = config.jwt.secret;
@@ -254,7 +255,7 @@ router.post(
 router.put(
   "/update/playnlikes",
   asyncHandler(async (req, res) => {
-    const { songID, user, playCount, likeCount } = req.body;
+    const { songID, user, playCount } = req.body;
     if (!songID) {
       return res
         .status(400)
@@ -266,15 +267,11 @@ router.put(
       return res.status(400).json({ success: false, error: "Song not found" });
     }
     if (playCount) song.playCount += 1;
-    if (likeCount && !user) {
-      return res
-        .status(400)
-        .json({ success: false, error: "You need to login to like a song." });
-    }
+
     for (let currArtist of song.artists) {
       const artist = await ArtistSchema.findById(currArtist._id);
       if (playCount) artist.playedCount += 1;
-      if (likeCount) artist.likedCount += Number(likeCount);
+
       await artist.save();
     }
 
@@ -285,25 +282,7 @@ router.put(
         if (playCount) {
           exisitingUser.plays += 1;
         }
-        if (likeCount === 1) {
-          song.likes += Number(likeCount);
-          const check = exisitingUser.favourites.some(
-            (favourite) =>
-              favourite._id.equals(song._id) && favourite.category === "Song"
-          );
 
-          if (!check) {
-            exisitingUser.favourites.push({
-              _id: song._id,
-              category: "Song",
-            });
-          }
-        } else if (likeCount === -1) {
-          song.likes += Number(likeCount);
-          exisitingUser.favourites = exisitingUser.favourites.filter((curr) => {
-            return curr._id.toString() !== song._id.toString();
-          });
-        }
         await exisitingUser.save();
       }
     }
@@ -342,6 +321,39 @@ router.put(
     }
 
     res.json({ total: artistNotInDataBase.length, artistNotInDataBase });
+  })
+);
+
+router.put(
+  "/:id/like",
+  decodeToken,
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const userId = req.user;
+
+    if (!mongoose.isValidObjectId(id)) {
+      throw badRequest("Song id must be a valid object id.");
+    }
+
+    await songsService.handleLikeAndUnlike({ id, userId, action: "like" });
+
+    return res.status(204).end();
+  })
+);
+
+router.delete(
+  "/:id/like",
+  decodeToken,
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const userId = req.user;
+
+    if (!mongoose.isValidObjectId(id)) {
+      throw badRequest("Song id must be a valid object id.");
+    }
+    await songsService.handleLikeAndUnlike({ id, userId, action: "unlike" });
+
+    return res.status(204).end();
   })
 );
 

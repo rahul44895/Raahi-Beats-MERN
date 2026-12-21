@@ -9,6 +9,7 @@ import "react-lazy-load-image-component/src/effects/blur.css";
 import { PlaylistContext } from "../../../Context/Playlist/PlaylistState";
 import { ShareContext } from "../../../Context/Share/ShareState";
 import { SongContext } from "../../../Context/Songs/SongState";
+import { handleOnClickLikeUnlikeUpdate } from "../../../Utils/utilities";
 
 // Hoisted so it's a stable reference across renders/cards instead of a fresh
 // object per card per render, which would defeat the React.memo below.
@@ -18,7 +19,7 @@ function SongCardXL({ song }) {
   const { play, addToQueue, playbtnAddToQueue } = useContext(AudioContext);
   const { share } = useContext(ShareContext);
   const { handleshowPlaylistDialogue } = useContext(PlaylistContext);
-  const { updatePlayDetails } = useContext(SongContext);
+  const { updateLikeAndUnlike } = useContext(SongContext);
   const [liked, setLiked] = useState(song.liked ? true : false);
   const host = process.env.REACT_APP_HOST;
 
@@ -50,12 +51,14 @@ function SongCardXL({ song }) {
           </span>
           <span className="song-card-xl-upper-icons">
             <span
-              onClick={() => {
-                if (liked === false)
-                  updatePlayDetails({ songID: song._id, likeCount: 1 });
-                else updatePlayDetails({ songID: song._id, likeCount: -1 });
-                setLiked(!liked);
-              }}
+              onClick={() =>
+                handleOnClickLikeUnlikeUpdate({
+                  liked,
+                  setLiked,
+                  updateLikeAndUnlike,
+                  song,
+                })
+              }
             >
               {liked ? <FaHeart /> : <FaRegHeart />}
             </span>

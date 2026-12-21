@@ -19,6 +19,7 @@ import Seekbar from "../ControlArea/Seekbar";
 import useIsMobile from "../../hooks/useIsMobile";
 import { LazyLoadImage } from "react-lazy-load-image-component";
 import "react-lazy-load-image-component/src/effects/blur.css";
+import { handleOnClickLikeUnlikeUpdate } from "../../Utils/utilities";
 
 const LAZY_IMAGE_WRAPPER_PROPS = { style: { transitionDelay: "0.5s" } };
 // Lazy so the drag-and-drop library it pulls in only loads once the queue area is shown.
@@ -29,7 +30,7 @@ export default function FullScreen({ setFullScreenVisible }) {
   //useContext
   const { handleshowPlaylistDialogue } = useContext(PlaylistContext);
   const { share } = useContext(ShareContext);
-  const { updatePlayDetails } = useContext(SongContext);
+  const { updateLikeAndUnlike } = useContext(SongContext);
   const {
     playnpause,
     isPlaying,
@@ -91,19 +92,14 @@ export default function FullScreen({ setFullScreenVisible }) {
                 <span className="tooltiptext">Add to Playlist</span>
               </div>
               <div
-                onClick={() => {
-                  if (liked === false)
-                    updatePlayDetails({
-                      songID: currSong._id,
-                      likeCount: 1,
-                    });
-                  else
-                    updatePlayDetails({
-                      songID: currSong._id,
-                      likeCount: -1,
-                    });
-                  setLiked(!liked);
-                }}
+                onClick={() =>
+                  handleOnClickLikeUnlikeUpdate({
+                    liked,
+                    setLiked,
+                    updateLikeAndUnlike,
+                    song: currSong,
+                  })
+                }
                 className="tooltip"
               >
                 {liked ? <FaHeart /> : <FaRegHeart />}

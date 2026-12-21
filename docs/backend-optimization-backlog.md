@@ -273,6 +273,16 @@ Items **advanced**: #21 (only `ArtistsRoute` still loops), #22 (only `/playlist/
 
 Items **advanced**: #30.
 
+**2026-12-21 — Like/unlike endpoints; like logic removed from `/update/playnlikes` (#36 steps 1 and 3 for likes).** Rahul implemented this himself from review suggestions.
+
+- `PUT /api/songs/:id/like` and `DELETE /api/songs/:id/like`, behind `decodeToken`. The route checks `mongoose.isValidObjectId` (400) and calls `songsService.handleLikeAndUnlike({ id, userId, action })`, which 404s a missing song, updates the user with a state-guarded `updateOne` (`$ne` + `$push` / match + `$pull`), and only on `modifiedCount === 1` runs `$inc` on `song.likes` and one `updateMany` `$inc` on the artists' `likedCount` (unlike guarded by `$gt: 0`). Responds 204.
+- Bugs caught in review before commit: a doubled `/songs/songs` path, `req.query` instead of `req.params`, checking `findOneAndUpdate`'s return against `1`, `in` instead of `$in` (a CastError after favourites had changed), no response sent, unlike using `$ne` and later `$push`, `.lean` without `()`, `updateOne` called without a filter, and the `$gt: 0` guard on a field artists don't have.
+- Verified against the database (test data restored): like twice → +1 once, no duplicate favourite; unlike twice → −1 once, never negative; both artists updated; invalid id 400, missing song 404, no login 401 with nothing changed. Rahul also tested it in the browser while logged in.
+- `/update/playnlikes` no longer reads `likeCount`: an old-style `{ likeCount: 100000 }` now changes nothing. It still counts plays, with the remaining problems listed in #36 (verified: with a bad token, artists' `playedCount` is saved before the 401 while the song's `playCount` is not).
+- Client: `SongState.updateLikeAndUnlike({ songID, like })` (`credentials: "include"`, `response.ok` check, returns a boolean) replaces `updatePlayDetails({ likeCount })` in `SongCardXL`, `SongCardMedium` and `FullScreen`, through the shared `handleOnClickLikeUnlikeUpdate` helper (optimistic flip, revert on failure). `updatePlayDetails` now sends only `{ songID, user, playCount }`. The client build compiles with no warnings.
+
+Items **advanced**: #36 (likes done; `/plays` next), #11, #12, #1 (like writes now require login), #30.
+
 **Bug found while reviewing (not yet fixed): `POST /artists/add` always fails.** `ArtistSchema.shortenURL` is `required: true`, but `/artists/add` never sets it, so every save throws a Mongoose `ValidationError` (now a generic 500). It predates this refactor; the deleted `GET /short-link/artists` was probably the workaround. `SongsRoute`'s `PUT /update/songs/artists` has the same problem when it creates an artist. Planned fix: a shared `Utils/slug.js` `makeSlug(name)` using Node's `crypto` (`randomBytes(6).toString("base64url")`), used by every place that creates a song or artist. That also removes the deprecated `shortid` dependency. (Not `nanoid`: its current major version only supports ES modules, and this backend uses `require`.)
 
 ### 4.1 Tier 0 — crash vectors & security (do these first)
@@ -398,7 +408,7 @@ Items **advanced**: #30.
     - **Only if likes ever grow large:** move `User.favourites` (an unbounded embedded array, loaded in full with the user and counted toward the 16 MB document limit) into a `likes` collection, `{ userId, songId, createdAt }` with a unique index on `(userId, songId)`. Liking becomes one insert or delete, which also fixes #12's double-count, and checking a page becomes `find({ userId, songId: { $in: pageIds } })`, independent of how many songs the user has liked. At this project's scale the embedded array is acceptable. The first three bullets matter more.
     - Order: #22 (Set lookup, `optionalAuth`) → #28 (cookie auth, GET) → this.
 
-36. **Replace `PUT /songs/update/playnlikes` with separate like and play endpoints.** Planned 2026-12-21; covers #11 and #12 and the like/play part of #1. Problems in today's handler:
+36. **Replace `PUT /songs/update/playnlikes` with separate like and play endpoints.** **Likes done (2026-12-21):** step 1 is implemented, and the like half of step 3 is done (the old route ignores `likeCount`, and no client code sends it). **Next:** step 2, `POST /songs/:id/plays`, then delete `/update/playnlikes` and `updatePlayDetails` entirely. Planned 2026-12-21; covers #11 and #12 and the like/play part of #1. Problems in today's handler:
     - **Likes take any number from the client.** `artist.likedCount += Number(likeCount)` runs and saves _before_ the token is verified, so `{ likeCount: 100000, user: "x" }` adds 100,000 to every artist on the song and only then fails on the bad token.
     - **Likes aren't idempotent.** Liking twice adds 2 to `song.likes` but stores one favourite; unliking a song never liked subtracts 1.
     - **Plays are anonymous and unlimited**, and the client reports them the moment playback starts (`AudioState.js`), so skipping through songs or a script inflates counts.

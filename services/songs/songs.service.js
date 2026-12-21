@@ -2,7 +2,8 @@ const mongoose = require("mongoose");
 const SongsSchema = require("../../models/SongSchema");
 const ArtistSchema = require("../../models/ArtistSchema");
 const { escapeRegex } = require("../../Utils/utilities");
-const { badRequest } = require("../../errors/AppError");
+const { badRequest, notFound } = require("../../errors/AppError");
+const UserSchema = require("../../models/UserSchema");
 
 class SongsService {
   #buildSearchFilter(search) {
@@ -139,6 +140,59 @@ class SongsService {
     });
 
     return songs;
+  }
+
+  async handleLikeAndUnlike({ id, userId, action }) {
+    const ALLOWED_ACTION_TYPES = ["like", "unlike"];
+    if (!ALLOWED_ACTION_TYPES.includes(action))
+      throw badRequest(
+        "Allowed action types: " + ALLOWED_ACTION_TYPES.join(", ")
+      );
+    const like = action === "like";
+    const song = await SongsSchema.findById(id, { artists: 1 }).lean();
+    if (!song) {
+      throw notFound("Song not found.");
+    }
+
+    const { modifiedCount: isUserFavUpdated } = await UserSchema.updateOne(
+      {
+        _id: userId,
+        "favourites._id": like ? { $ne: id } : id,
+      },
+
+      like
+        ? {
+            $push: {
+              favourites: { _id: id, category: "Song" },
+            },
+          }
+        : {
+            $pull: {
+              favourites: { _id: id, category: "Song" },
+            },
+          }
+    );
+
+    if (isUserFavUpdated === 1) {
+      await Promise.all([
+        SongsSchema.updateOne(
+          { _id: id, ...(like ? {} : { likes: { $gt: 0 } }) },
+          {
+            $inc: { likes: like ? 1 : -1 },
+          }
+        ),
+
+        ArtistSchema.updateMany(
+          {
+            _id: { $in: song.artists.map((e) => e._id) },
+            ...(like ? {} : { likedCount: { $gt: 0 } }),
+          },
+          {
+            $inc: { likedCount: like ? 1 : -1 },
+          }
+        ),
+      ]);
+    }
   }
 }
 

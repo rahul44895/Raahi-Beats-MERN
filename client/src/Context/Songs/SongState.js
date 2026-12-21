@@ -6,7 +6,6 @@ import {
   useState,
 } from "react";
 import { AlertContext } from "../Alert/AlertState";
-import Cookie from "js-cookie";
 import Cookies from "js-cookie";
 
 const SongContext = createContext();
@@ -28,7 +27,7 @@ const SongState = (props) => {
   const fetchSongs = useCallback(
     async (songShortID) => {
       if (!songShortID && allSongsCache.current) return allSongsCache.current;
-      const userToken = Cookie.get("token");
+      const userToken = Cookies.get("token");
       try {
         const url = songShortID
           ? `${host}/songs?search=${songShortID}`
@@ -57,7 +56,7 @@ const SongState = (props) => {
 
   let newReleaseFunc = useCallback(async () => {
     if (newReleaseCache.current) return newReleaseCache.current;
-    const userToken = Cookie.get("token");
+    const userToken = Cookies.get("token");
     try {
       let url = new URL(`${host}/songs/get/newrelease`);
       url = url.toString();
@@ -85,7 +84,7 @@ const SongState = (props) => {
 
   let oldReleaseFunc = useCallback(async () => {
     if (oldReleaseCache.current) return oldReleaseCache.current;
-    const userToken = Cookie.get("token");
+    const userToken = Cookies.get("token");
     try {
       let url = new URL(`${host}/songs/get/oldsongs`);
       url = url.toString();
@@ -112,9 +111,9 @@ const SongState = (props) => {
   }, [host, showAlert]);
 
   const updatePlayDetails = useCallback(
-    async ({ songID, playCount, likeCount }) => {
+    async ({ songID, playCount }) => {
       try {
-        const user = Cookie.get("token");
+        const user = Cookies.get("token");
 
         const response = await fetch(`${host}/songs/update/playnlikes`, {
           method: "PUT",
@@ -123,16 +122,34 @@ const SongState = (props) => {
             songID,
             user: user ? user : null,
             playCount: playCount ? playCount : null,
-            likeCount: likeCount ? likeCount : null,
           }),
         });
         const data = await response.json();
         if (!data.success) {
-          if (likeCount) showAlert(data.error);
-          else console.log(data.error);
+          console.log(data.error);
         }
       } catch (error) {
         console.log(error);
+      }
+    },
+    [host]
+  );
+
+  const updateLikeAndUnlike = useCallback(
+    async ({ songID, like }) => {
+      try {
+        const response = await fetch(`${host}/songs/${songID}/like`, {
+          method: like ? "PUT" : "DELETE",
+          credentials: "include",
+        });
+        if (response.ok) return true;
+        const data = await response.json();
+        showAlert(data.error);
+        console.log(data.error);
+        return false;
+      } catch (error) {
+        console.log(error);
+        return false;
       }
     },
     [host, showAlert]
@@ -166,6 +183,7 @@ const SongState = (props) => {
         songDetails,
         setSongDetails,
         updatePlayDetails,
+        updateLikeAndUnlike,
         fetchLikedSongs,
       }}
     >
