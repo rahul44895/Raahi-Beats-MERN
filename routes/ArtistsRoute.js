@@ -5,9 +5,9 @@ const SongsSchema = require("../models/SongSchema");
 const mongoose = require("mongoose");
 const asyncHandler = require("../middlewares/asyncHandler");
 const { badRequest, conflict } = require("../errors/AppError");
+const { escapeRegex } = require("../Utils/utilities");
 
 const router = express.Router();
-const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 //POST - Add Artists
 router.post(

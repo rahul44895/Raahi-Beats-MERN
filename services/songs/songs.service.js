@@ -1,0 +1,66 @@
+const mongoose = require("mongoose");
+const SongsSchema = require("../../models/SongSchema");
+const ArtistSchema = require("../../models/ArtistSchema");
+const { escapeRegex } = require("../../Utils/utilities");
+
+class SongsService {
+  #buildSearchFilter(search) {
+    let searchQuery = {};
+
+    if (search) {
+      const isObjectId = mongoose.Types.ObjectId.isValid(search);
+      searchQuery = {
+        $or: [
+          ...(isObjectId ? [{ _id: new mongoose.Types.ObjectId(search) }] : []),
+          { title: { $regex: escapeRegex(search), $options: "i" } },
+          { "artists.name": { $regex: escapeRegex(search), $options: "i" } },
+          { album: { $regex: escapeRegex(search), $options: "i" } },
+          { genre: { $regex: escapeRegex(search), $options: "i" } },
+          { shortenURL: search },
+        ],
+      };
+    }
+    return searchQuery;
+  }
+
+  #markLiked(songs, user) {
+    if (user) {
+      const likedIds = new Set(
+        user.favourites
+          .filter((f) => f.category === "Song")
+          .map((f) => String(f._id))
+      );
+      for (const song of songs) {
+        if (likedIds.has(String(song._id))) song.liked = true;
+      }
+    }
+  }
+  async list({ user, page, limit, search }) {
+    let searchQuery = this.#buildSearchFilter(search);
+
+    const [songs, total] = await Promise.all([
+      SongsSchema.aggregate([
+        { $match: searchQuery },
+        { $sort: { title: 1, _id: 1 } },
+        { $skip: (page - 1) * limit },
+        { $limit: limit },
+        {
+          $lookup: {
+            from: ArtistSchema.collection.name,
+            localField: "artists._id",
+            foreignField: "_id",
+            pipeline: [{ $project: { name: 1, shortenURL: 1 } }],
+            as: "artists",
+          },
+        },
+      ]),
+      SongsSchema.countDocuments(searchQuery),
+    ]);
+
+    this.#markLiked(songs, user);
+    return { total, songs, hasMore: page * limit < total };
+  }
+}
+
+const songsService = new SongsService();
+module.exports = songsService;

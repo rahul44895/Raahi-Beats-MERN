@@ -1,5 +1,5 @@
 const express = require("express");
-const decodeToken = require("../middlewares/decodeToken");
+const { decodeToken } = require("../middlewares/decodeToken");
 const UserSchema = require("../models/UserSchema");
 const ContactsSchema = require("../models/ContactsSchema");
 const ChatSchema = require("../models/ChatSchema");

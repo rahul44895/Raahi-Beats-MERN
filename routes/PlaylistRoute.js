@@ -1,25 +1,11 @@
-const config = require("../config");
 const express = require("express");
 const Playlist = require("../models/PlaylistSchema");
 const UserSchema = require("../models/UserSchema");
 const Song = require("../models/SongSchema");
-const decodeToken = require("../middlewares/decodeToken");
+const { optionalAuth, decodeToken } = require("../middlewares/decodeToken");
 const router = express.Router();
-const JWT = require("jsonwebtoken");
 const asyncHandler = require("../middlewares/asyncHandler");
 const { notFound, badRequest } = require("../errors/AppError");
-const JWT_SECRET_KEY = config.jwt.secret;
-
-const getOptionalUser = async (token) => {
-  if (!token) return null;
-  try {
-    const { userID } = JWT.verify(token, JWT_SECRET_KEY);
-    return await UserSchema.findById(userID); // null if the user was deleted
-  } catch (err) {
-    if (err instanceof JWT.JsonWebTokenError) return null; // also covers TokenExpiredError
-    throw err; // DB errors etc. still reach errorHandler
-  }
-};
 
 router.post(
   "/add",
@@ -93,6 +79,7 @@ router.post(
 
 router.post(
   "/get/public",
+  optionalAuth,
   asyncHandler(async (req, res) => {
     const query = { public: true };
     if (req.body._id) query._id = req.body._id;
@@ -103,7 +90,7 @@ router.post(
     let tempPlaylist = JSON.parse(JSON.stringify(playlist));
 
     if (req.body._id) {
-      const user = await getOptionalUser(req.body.userToken);
+      const user = req.optionalUser;
       tempPlaylist[0].songs = (
         await Promise.all(
           tempPlaylist[0].songs.map(async (currSong) => {

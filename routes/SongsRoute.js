@@ -4,7 +4,6 @@ const fs = require("fs");
 
 // Third-party modules
 const express = require("express");
-const mongoose = require("mongoose");
 const JWT = require("jsonwebtoken");
 const shortid = require("shortid");
 
@@ -16,21 +15,13 @@ const UserSchema = require("../models/UserSchema");
 const ArtistSchema = require("../models/ArtistSchema");
 const asyncHandler = require("../middlewares/asyncHandler");
 const { badRequest } = require("../errors/AppError");
+const { escapeRegex } = require("../Utils/utilities");
+const { optionalAuth } = require("../middlewares/decodeToken");
+const songsService = require("../services/songs/songs.service");
+const { validateQuery } = require("../validators/songs.validator");
 
 // Environment variables
 const JWT_SECRET_KEY = config.jwt.secret;
-const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-const getOptionalUser = async (token) => {
-  if (!token) return null;
-  try {
-    const { userID } = JWT.verify(token, JWT_SECRET_KEY);
-    return await UserSchema.findById(userID); // null if the user was deleted
-  } catch (err) {
-    if (err instanceof JWT.JsonWebTokenError) return null; // also covers TokenExpiredError
-    throw err; // DB errors etc. still reach errorHandler
-  }
-};
 
 // POST route to add a new song
 router.post(
@@ -130,72 +121,19 @@ router.post(
 
 router.post(
   "/",
+  optionalAuth,
   asyncHandler(async (req, res) => {
-    const { search } = req.query;
-    const page = Number(req.query.page ?? 1);
-    const limit = Math.min(500, Number(req.query.limit ?? 50));
+    const params = validateQuery(req.query);
+    const user = req.optionalUser;
 
-    let searchQuery = {};
-    if (
-      !Number.isInteger(page) ||
-      !Number.isInteger(limit) ||
-      page < 1 ||
-      limit < 1
-    ) {
-      throw badRequest("Page and limit must be positive integers.");
-    }
-    if (search) {
-      const isObjectId = mongoose.Types.ObjectId.isValid(search);
-      searchQuery = {
-        $or: [
-          ...(isObjectId ? [{ _id: new mongoose.Types.ObjectId(search) }] : []),
-          { title: { $regex: escapeRegex(search), $options: "i" } },
-          { "artists.name": { $regex: escapeRegex(search), $options: "i" } },
-          { album: { $regex: escapeRegex(search), $options: "i" } },
-          { genre: { $regex: escapeRegex(search), $options: "i" } },
-          { shortenURL: search },
-        ],
-      };
-    }
-
-    const [songs, total] = await Promise.all([
-      SongsSchema.aggregate([
-        { $match: searchQuery },
-        { $sort: { title: 1, _id: 1 } },
-        { $skip: (page - 1) * limit },
-        { $limit: limit },
-        {
-          $lookup: {
-            from: ArtistSchema.collection.name,
-            localField: "artists._id",
-            foreignField: "_id",
-            pipeline: [{ $project: { name: 1, shortenURL: 1 } }],
-            as: "artists",
-          },
-        },
-      ]),
-      SongsSchema.countDocuments(searchQuery),
-    ]);
-
-    const user = await getOptionalUser(req.body.userToken);
-    if (user) {
-      const userFavourites = user.favourites;
-      for (const currSong of songs) {
-        const check = userFavourites.some(
-          (favourite) =>
-            favourite._id.equals(currSong._id) && favourite.category === "Song"
-        );
-        if (check) {
-          currSong.liked = true;
-        }
-      }
-    }
+    const result = await songsService.list({
+      user,
+      ...params,
+    });
 
     res.status(200).json({
       success: true,
-      total,
-      songs,
-      hasMore: page * limit < total,
+      ...result,
     });
   })
 );
@@ -203,6 +141,7 @@ router.post(
 // GET route to fetch new release songs
 router.post(
   "/get/newrelease",
+  optionalAuth,
   asyncHandler(async (req, res) => {
     const contentsPerPage = 10;
     const songs = await SongsSchema.find()
@@ -211,7 +150,8 @@ router.post(
     const total = songs.length;
 
     let tempArr = JSON.parse(JSON.stringify(songs));
-    const user = await getOptionalUser(req.body.userToken);
+
+    const user = req.optionalUser;
     if (user) {
       const userFavourites = user.favourites;
       for (let currSong of tempArr) {
@@ -239,6 +179,7 @@ router.post(
 // GET route to fetch old songs
 router.post(
   "/get/oldsongs",
+  optionalAuth,
   asyncHandler(async (req, res) => {
     const contentsPerPage = 10;
 
@@ -253,7 +194,7 @@ router.post(
     const total = songs.length;
 
     let tempArr = JSON.parse(JSON.stringify(songs));
-    const user = await getOptionalUser(req.body.userToken);
+    const user = req.optionalUser;
     if (user) {
       const userFavourites = user.favourites;
       for (let currSong of tempArr) {
@@ -319,10 +260,9 @@ router.delete(
 
 router.post(
   "/likedSongs",
+  optionalAuth,
   asyncHandler(async (req, res) => {
-    let user = req.body.userToken
-      ? await getOptionalUser(req.body.userToken)
-      : null;
+    let user = req.optionalUser;
     let result = {};
     let songs = await SongsSchema.aggregate([
       {
