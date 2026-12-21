@@ -132,14 +132,23 @@ router.post(
   "/",
   asyncHandler(async (req, res) => {
     const { search } = req.query;
-    let songs;
+    const page = Number(req.query.page ?? 1);
+    const limit = Math.min(500, Number(req.query.limit ?? 50));
 
     let searchQuery = {};
+    if (
+      !Number.isInteger(page) ||
+      !Number.isInteger(limit) ||
+      page < 1 ||
+      limit < 1
+    ) {
+      throw badRequest("Page and limit must be positive integers.");
+    }
     if (search) {
       const isObjectId = mongoose.Types.ObjectId.isValid(search);
       searchQuery = {
         $or: [
-          ...(isObjectId ? [{ _id: search }] : []),
+          ...(isObjectId ? [{ _id: new mongoose.Types.ObjectId(search) }] : []),
           { title: { $regex: escapeRegex(search), $options: "i" } },
           { "artists.name": { $regex: escapeRegex(search), $options: "i" } },
           { album: { $regex: escapeRegex(search), $options: "i" } },
@@ -149,13 +158,29 @@ router.post(
       };
     }
 
-    songs = await SongsSchema.find({ ...searchQuery }).sort({ title: 1 });
+    const [songs, total] = await Promise.all([
+      SongsSchema.aggregate([
+        { $match: searchQuery },
+        { $sort: { title: 1, _id: 1 } },
+        { $skip: (page - 1) * limit },
+        { $limit: limit },
+        {
+          $lookup: {
+            from: ArtistSchema.collection.name,
+            localField: "artists._id",
+            foreignField: "_id",
+            pipeline: [{ $project: { name: 1, shortenURL: 1 } }],
+            as: "artists",
+          },
+        },
+      ]),
+      SongsSchema.countDocuments(searchQuery),
+    ]);
 
-    let tempArr = JSON.parse(JSON.stringify(songs));
     const user = await getOptionalUser(req.body.userToken);
     if (user) {
       const userFavourites = user.favourites;
-      for (let currSong of tempArr) {
+      for (const currSong of songs) {
         const check = userFavourites.some(
           (favourite) =>
             favourite._id.equals(currSong._id) && favourite.category === "Song"
@@ -165,18 +190,13 @@ router.post(
         }
       }
     }
-    for (const currSong of tempArr) {
-      currSong.artists = await Promise.all(
-        currSong.artists.map(async (currArtist) => {
-          let temp = await ArtistSchema.findById(currArtist._id);
-          return temp;
-        })
-      );
-    }
 
-    res
-      .status(200)
-      .json({ success: true, total: songs.length, songs: tempArr });
+    res.status(200).json({
+      success: true,
+      total,
+      songs,
+      hasMore: page * limit < total,
+    });
   })
 );
 
