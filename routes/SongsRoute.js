@@ -131,7 +131,7 @@ router.post(
       ...params,
     });
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       ...result,
     });
@@ -143,36 +143,19 @@ router.post(
   "/get/newrelease",
   optionalAuth,
   asyncHandler(async (req, res) => {
-    const contentsPerPage = 10;
-    const songs = await SongsSchema.find()
-      .sort({ releaseDate: -1 })
-      .limit(contentsPerPage);
-    const total = songs.length;
-
-    let tempArr = JSON.parse(JSON.stringify(songs));
-
+    const params = { limit: 10 };
     const user = req.optionalUser;
-    if (user) {
-      const userFavourites = user.favourites;
-      for (let currSong of tempArr) {
-        const check = userFavourites.some(
-          (favourite) =>
-            favourite._id.equals(currSong._id) && favourite.category === "Song"
-        );
-        if (check) {
-          currSong.liked = true;
-        }
-      }
-    }
-    for (const currSong of tempArr) {
-      currSong.artists = await Promise.all(
-        currSong.artists.map(async (currArtist) => {
-          let temp = await ArtistSchema.findById(currArtist._id);
-          return temp;
-        })
-      );
-    }
-    res.status(200).json({ total, songs: tempArr });
+
+    const result = await songsService.list({
+      user,
+      ...params,
+      sort: { releaseDate: -1, _id: -1 },
+    });
+
+    return res.status(200).json({
+      success: true,
+      ...result,
+    });
   })
 );
 
@@ -181,41 +164,23 @@ router.post(
   "/get/oldsongs",
   optionalAuth,
   asyncHandler(async (req, res) => {
-    const contentsPerPage = 10;
-
     const dateTwentyYearsAgo = new Date();
     dateTwentyYearsAgo.setFullYear(dateTwentyYearsAgo.getFullYear() - 20);
 
-    const songs = await SongsSchema.find({
-      releaseDate: { $lte: dateTwentyYearsAgo },
-    })
-      .sort({ releaseDate: -1 })
-      .limit(contentsPerPage);
-    const total = songs.length;
-
-    let tempArr = JSON.parse(JSON.stringify(songs));
+    const params = { limit: 10 };
     const user = req.optionalUser;
-    if (user) {
-      const userFavourites = user.favourites;
-      for (let currSong of tempArr) {
-        const check = userFavourites.some(
-          (favourite) =>
-            favourite._id.equals(currSong._id) && favourite.category === "Song"
-        );
-        if (check) {
-          currSong.liked = true;
-        }
-      }
-    }
-    for (const currSong of tempArr) {
-      currSong.artists = await Promise.all(
-        currSong.artists.map(async (currArtist) => {
-          let temp = await ArtistSchema.findById(currArtist._id);
-          return temp;
-        })
-      );
-    }
-    res.status(200).json({ total, songs: tempArr });
+
+    const result = await songsService.list({
+      user,
+      ...params,
+      sort: { releaseDate: -1, _id: -1 },
+      filter: { releaseDate: { $lte: dateTwentyYearsAgo } },
+    });
+
+    return res.status(200).json({
+      success: true,
+      ...result,
+    });
   })
 );
 

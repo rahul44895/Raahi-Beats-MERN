@@ -35,13 +35,19 @@ class SongsService {
       }
     }
   }
-  async list({ user, page, limit, search }) {
-    let searchQuery = this.#buildSearchFilter(search);
-
+  async list({
+    user,
+    page = 1,
+    limit = 10,
+    search,
+    sort = { title: 1, _id: -1 },
+    filter = {},
+  }) {
+    const match = { ...this.#buildSearchFilter(search), ...filter };
     const [songs, total] = await Promise.all([
       SongsSchema.aggregate([
-        { $match: searchQuery },
-        { $sort: { title: 1, _id: 1 } },
+        { $match: match },
+        { $sort: sort },
         { $skip: (page - 1) * limit },
         { $limit: limit },
         {
@@ -54,7 +60,7 @@ class SongsService {
           },
         },
       ]),
-      SongsSchema.countDocuments(searchQuery),
+      SongsSchema.countDocuments(match),
     ]);
 
     this.#markLiked(songs, user);
