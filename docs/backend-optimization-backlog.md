@@ -264,6 +264,15 @@ Items **closed**: #29 (an external monitor still needs to be configured). Items 
 
 Items **advanced**: #21 (only `ArtistsRoute` still loops), #22 (only `/playlist/get/public` keeps its own loop), #13, #30.
 
+**2026-12-21 — `/likedSongs` queries moved into the service.** Rahul implemented this himself from review suggestions.
+
+- `songsService.popular({ user })` (the score-ranked top 10, liked flags applied) and `songsService.likedByUser({ user })` (wraps `list()` with the favourites `$in` filter; throws `badRequest` without a user). Both return arrays; the route only assembles `{ songs, userLiked }`.
+- Two bugs caught in review before commit: the service calls weren't awaited (the response went out with `data: {}` while the queries kept running, an unhandled-rejection risk), and the two methods returned different shapes (an array vs `list()`'s `{ total, songs, hasMore }`), which left `data.songs` undefined and would have made `userLiked.map` throw on the client.
+- Verified against the database: the response is the same as `fc608cc` for anonymous, logged-in and bad-token callers.
+- Also in this commit, a frontend fix: `LikedSongsPage`'s background video no longer has `onError={() => alert(...)}`. With `<source media>`, a source that doesn't match the viewport fires `error` on that `<source>`, and React passes it up to the `<video>`'s `onError`. Below 1000 px wide (every phone, or desktop with DevTools docked) the page showed "Some error occured" while the portrait video played normally.
+
+Items **advanced**: #30.
+
 **Bug found while reviewing (not yet fixed): `POST /artists/add` always fails.** `ArtistSchema.shortenURL` is `required: true`, but `/artists/add` never sets it, so every save throws a Mongoose `ValidationError` (now a generic 500). It predates this refactor; the deleted `GET /short-link/artists` was probably the workaround. `SongsRoute`'s `PUT /update/songs/artists` has the same problem when it creates an artist. Planned fix: a shared `Utils/slug.js` `makeSlug(name)` using Node's `crypto` (`randomBytes(6).toString("base64url")`), used by every place that creates a song or artist. That also removes the deprecated `shortid` dependency. (Not `nanoid`: its current major version only supports ES modules, and this backend uses `require`.)
 
 ### 4.1 Tier 0 — crash vectors & security (do these first)
@@ -388,6 +397,20 @@ Items **advanced**: #21 (only `ArtistsRoute` still loops), #22 (only `/playlist/
     - **The client keeps a liked-ID `Set`** in context. Each card checks `likedIds.has(song._id)`. Liking updates the set immediately and reverts if the request fails. This needs a paired frontend change; add it to the frontend backlog when this is picked up.
     - **Only if likes ever grow large:** move `User.favourites` (an unbounded embedded array, loaded in full with the user and counted toward the 16 MB document limit) into a `likes` collection, `{ userId, songId, createdAt }` with a unique index on `(userId, songId)`. Liking becomes one insert or delete, which also fixes #12's double-count, and checking a page becomes `find({ userId, songId: { $in: pageIds } })`, independent of how many songs the user has liked. At this project's scale the embedded array is acceptable. The first three bullets matter more.
     - Order: #22 (Set lookup, `optionalAuth`) → #28 (cookie auth, GET) → this.
+
+36. **Replace `PUT /songs/update/playnlikes` with separate like and play endpoints.** Planned 2026-12-21; covers #11 and #12 and the like/play part of #1. Problems in today's handler:
+    - **Likes take any number from the client.** `artist.likedCount += Number(likeCount)` runs and saves _before_ the token is verified, so `{ likeCount: 100000, user: "x" }` adds 100,000 to every artist on the song and only then fails on the bad token.
+    - **Likes aren't idempotent.** Liking twice adds 2 to `song.likes` but stores one favourite; unliking a song never liked subtracts 1.
+    - **Plays are anonymous and unlimited**, and the client reports them the moment playback starts (`AudioState.js`), so skipping through songs or a script inflates counts.
+    - **Every counter is read-modify-write** (`+=` then `save()`), so concurrent requests lose updates, and artists are loaded and saved one by one.
+
+    How large services handle it: likes are user state behind auth with idempotent `PUT`/`DELETE` (Spotify's `PUT /me/tracks`), and the client never sends a number. Plays are events the client reports only after real listening (Spotify counts a stream after 30 s); the server records the event, and counts are deduplicated, filtered for abuse and aggregated later, so public counts lag. Fetching song details and recording a play are never one call: a `GET` with side effects gets triggered by prefetching, link previews and retries, and can't be cached. So the proposed `GET /song/:id/play` is rejected; the client already has what it needs to play from the listing.
+
+    Plan, sized for this app (no queue):
+    1. **`PUT /songs/:id/like` and `DELETE /songs/:id/like`**, behind `decodeToken`. `User.updateOne({ _id: req.user, "favourites._id": { $ne: songId } }, { $push: { favourites: { _id: songId, category: "Song" } } })`; only if `modifiedCount === 1`, `$inc: { likes: 1 }` on the song and `updateMany` `$inc: { likedCount: 1 }` on its artists. Unlike mirrors it with `$pull` and `-1`. Double-clicks and retries change nothing.
+    2. **`POST /songs/:id/plays`**, with `optionalAuth`. The client calls it after 30 s of playback, or on `ended` for shorter songs. Deduplicate with a small `plays` collection: a unique index on `{ song, listener, window }` (listener = user ID, or IP when anonymous) plus a TTL index; a duplicate-key error means "already counted". Then `$inc` `song.playCount`, the artists' `playedCount` (one `updateMany`) and `user.plays`. Return `204`.
+    3. **Delete `/update/playnlikes`** in the same commit that switches the client (`SongState.updatePlayDetails` and its callers in `AudioState.js`, `FullScreen.jsx`, `SongCardXL.jsx`, `SongCardMedium.jsx`), so no deployed client calls a missing route.
+    4. **Later, if counts matter:** keep the `plays` rows and aggregate counts on a schedule instead of incrementing per request.
 
 ---
 

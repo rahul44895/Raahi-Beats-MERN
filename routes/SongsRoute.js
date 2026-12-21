@@ -229,58 +229,16 @@ router.post(
   asyncHandler(async (req, res) => {
     const user = req.optionalUser;
     const result = {};
-    const songs = await SongsSchema.aggregate([
-      {
-        $addFields: {
-          score: {
-            $add: [
-              { $multiply: ["$playCount", 0.4] },
-              { $multiply: ["$likes", 0.6] },
-            ],
-          },
-        },
-      },
-      { $sort: { score: -1, _id: -1 } },
-      { $limit: 10 },
-      {
-        $project: {
-          title: 1,
-          artists: 1,
-          album: 1,
-          releaseDate: 1,
-          duration: 1,
-          filePath: 1,
-          coverImage: 1,
-          shortenURL: 1,
-          playCount: 1,
-        },
-      },
-      {
-        $lookup: {
-          from: ArtistSchema.collection.name,
-          localField: "artists._id",
-          foreignField: "_id",
-          pipeline: [{ $project: { name: 1, shortenURL: 1 } }],
-          as: "artists",
-        },
-      },
-      { $sort: { title: 1, _id: -1 } },
-    ]);
+    const songsLikedOverTheSite = await songsService.popular({
+      user,
+    });
 
-    result.songs = songsService.markLiked(songs, user);
+    result.songs = songsLikedOverTheSite;
 
     // SONGS LIKED BY PARTICULAR USER
     if (user) {
-      const userFavourites = user.favourites
-        .filter((f) => f.category === "Song")
-        .map((f) => f._id);
-
-      const { songs: likedSongs } = await songsService.list({
+      const likedSongs = await songsService.likedByUser({
         user,
-        limit: 500,
-        filter: {
-          _id: { $in: userFavourites },
-        },
       });
       result.userLiked = likedSongs;
     }

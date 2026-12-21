@@ -35,13 +35,7 @@ export default function LikedSongsPage() {
       }}
     >
       <div className="fullscreen-container ">
-        <video
-          muted
-          autoPlay
-          loop
-          className="fullscreen-video"
-          onError={() => alert("Some error occured")}
-        >
+        <video muted autoPlay loop className="fullscreen-video">
           {/* Native media-query source selection: the browser only downloads
               the variant it picks, unlike the previous isMobile-computed src. */}
           <source src={bgVideo} media="(min-width: 1000px)" />
