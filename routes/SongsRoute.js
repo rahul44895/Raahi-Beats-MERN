@@ -1,17 +1,14 @@
-const config = require("../config");
 // Core Node.js modules
 const fs = require("fs");
 
 // Third-party modules
 const express = require("express");
-const JWT = require("jsonwebtoken");
 const shortid = require("shortid");
 
 // Application-specific modules
 const router = express.Router();
 const SongsSchema = require("../models/SongSchema");
 const upload = require("../middlewares/multer");
-const UserSchema = require("../models/UserSchema");
 const ArtistSchema = require("../models/ArtistSchema");
 const asyncHandler = require("../middlewares/asyncHandler");
 const { badRequest } = require("../errors/AppError");
@@ -20,9 +17,6 @@ const { optionalAuth, decodeToken } = require("../middlewares/decodeToken");
 const songsService = require("../services/songs/songs.service");
 const { validateQuery } = require("../validators/songs.validator");
 const mongoose = require("mongoose");
-
-// Environment variables
-const JWT_SECRET_KEY = config.jwt.secret;
 
 // POST route to add a new song
 router.post(
@@ -251,46 +245,6 @@ router.post(
   })
 );
 
-//update play count and likes of the songs and artists
-router.put(
-  "/update/playnlikes",
-  asyncHandler(async (req, res) => {
-    const { songID, user, playCount } = req.body;
-    if (!songID) {
-      return res
-        .status(400)
-        .json({ success: false, error: "Song ID is required" });
-    }
-
-    const song = await SongsSchema.findById(songID);
-    if (!song) {
-      return res.status(400).json({ success: false, error: "Song not found" });
-    }
-    if (playCount) song.playCount += 1;
-
-    for (let currArtist of song.artists) {
-      const artist = await ArtistSchema.findById(currArtist._id);
-      if (playCount) artist.playedCount += 1;
-
-      await artist.save();
-    }
-
-    if (user) {
-      const token = JWT.verify(user, JWT_SECRET_KEY);
-      const exisitingUser = await UserSchema.findById(token.userID);
-      if (exisitingUser) {
-        if (playCount) {
-          exisitingUser.plays += 1;
-        }
-
-        await exisitingUser.save();
-      }
-    }
-    await song.save();
-    res.status(200).json({ success: true, message: "Updated successfully" });
-  })
-);
-
 // update the artist IDs in all the songs
 router.put(
   "/update/songs/artists",
@@ -324,6 +278,8 @@ router.put(
   })
 );
 
+// Like a song (login required). Idempotent: liking an already-liked song changes
+// nothing, and the like counters are only incremented when the like is new.
 router.put(
   "/:id/like",
   decodeToken,
@@ -341,6 +297,8 @@ router.put(
   })
 );
 
+// Unlike a song (login required). Idempotent: unliking a song that isn't liked
+// changes nothing, and the like counters never go below zero.
 router.delete(
   "/:id/like",
   decodeToken,
@@ -357,4 +315,23 @@ router.delete(
   })
 );
 
+// Record one play. The client calls this after ~30 s of actual listening. Each
+// listener (user id, or IP when logged out) is counted once per song per 30 min.
+router.post(
+  "/:id/plays",
+  optionalAuth,
+  asyncHandler(async (req, res) => {
+    const listener = req.optionalUser ? String(req.optionalUser?._id) : req.ip;
+    const { id } = req.params;
+    const user = req.optionalUser;
+
+    if (!mongoose.isValidObjectId(id)) {
+      throw badRequest("Song id must be a valid object id.");
+    }
+
+    await songsService.recordPlay({ id, user, listener });
+
+    return res.status(204).end();
+  })
+);
 module.exports = router;

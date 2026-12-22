@@ -20,7 +20,7 @@ const AudioState = (props) => {
   const loopRef = useRef(loop);
 
   const { showAlert } = useContext(AlertContext);
-  const { updatePlayDetails } = useContext(SongContext);
+  const { updatePlays } = useContext(SongContext);
   const host = process.env.REACT_APP_HOST;
 
   useEffect(() => {
@@ -83,7 +83,25 @@ const AudioState = (props) => {
     setAudio(newAudio);
     setCurrSong(song);
 
+    // Count real listening time for this play-through only.
+    let listened = 0; // seconds actually played
+    let lastTime = 0; // currentTime at the previous timeupdate
+    let reported = false; // report at most once per play-through
+
     newAudio.addEventListener("timeupdate", () => {
+      const now = newAudio.currentTime;
+      const delta = now - lastTime;
+      lastTime = now;
+
+      if (delta > 0 && delta < 2) listened += delta;
+
+      //  0.9 is used to get 90% of the total duration. If a user has listened 90% of the song then we'll count it as played.
+      const threshold = Math.min(30, (newAudio.duration || 30) * 0.9);
+      if (!reported && listened >= threshold) {
+        reported = true;
+        updatePlays({ songID: tempSong._id });
+      }
+
       handleAudioSync(newAudio, song);
     });
     newAudio.volume = volume;
@@ -93,7 +111,6 @@ const AudioState = (props) => {
         setIsPlaying(true);
         duration.current = newAudio.duration;
         document.title = "Raahi Beats | " + song.title;
-        updatePlayDetails({ songID: tempSong._id, playCount: true });
         handleMediaSession(song);
       })
       .catch((error) => {

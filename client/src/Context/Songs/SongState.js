@@ -110,31 +110,6 @@ const SongState = (props) => {
     }
   }, [host, showAlert]);
 
-  const updatePlayDetails = useCallback(
-    async ({ songID, playCount }) => {
-      try {
-        const user = Cookies.get("token");
-
-        const response = await fetch(`${host}/songs/update/playnlikes`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            songID,
-            user: user ? user : null,
-            playCount: playCount ? playCount : null,
-          }),
-        });
-        const data = await response.json();
-        if (!data.success) {
-          console.log(data.error);
-        }
-      } catch (error) {
-        console.log(error);
-      }
-    },
-    [host]
-  );
-
   const updateLikeAndUnlike = useCallback(
     async ({ songID, like }) => {
       try {
@@ -153,6 +128,20 @@ const SongState = (props) => {
       }
     },
     [host, showAlert]
+  );
+
+  const updatePlays = useCallback(
+    async ({ songID }) => {
+      try {
+        await fetch(`${host}/songs/${songID}/plays`, {
+          method: "POST",
+          credentials: "include",
+        });
+      } catch (error) {
+        console.log(error);
+      }
+    },
+    [host]
   );
 
   const fetchLikedSongs = useCallback(async () => {
@@ -182,7 +171,7 @@ const SongState = (props) => {
         oldReleaseFunc,
         songDetails,
         setSongDetails,
-        updatePlayDetails,
+        updatePlays,
         updateLikeAndUnlike,
         fetchLikedSongs,
       }}

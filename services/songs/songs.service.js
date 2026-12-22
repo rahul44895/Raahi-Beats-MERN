@@ -4,6 +4,7 @@ const ArtistSchema = require("../../models/ArtistSchema");
 const { escapeRegex } = require("../../Utils/utilities");
 const { badRequest, notFound } = require("../../errors/AppError");
 const UserSchema = require("../../models/UserSchema");
+const Play = require("../../models/PlaySchema");
 
 class SongsService {
   #buildSearchFilter(search) {
@@ -193,6 +194,33 @@ class SongsService {
         ),
       ]);
     }
+  }
+
+  async recordPlay({ id, user, listener }) {
+    const song = await SongsSchema.findById(id, { artists: 1 }).lean();
+    if (!song) throw notFound("Song not found");
+    try {
+      await Play.create({ song: id, listener });
+    } catch (err) {
+      if (err.code === 11000) return;
+      throw err;
+    }
+
+    const artistIds = song.artists.map((artist) => artist._id);
+    await Promise.all([
+      SongsSchema.updateOne({ _id: id }, { $inc: { playCount: 1 } }),
+      ArtistSchema.updateMany(
+        { _id: { $in: artistIds } },
+        { $inc: { playedCount: 1 } }
+      ),
+      user &&
+        UserSchema.updateOne(
+          { _id: user._id },
+          {
+            $inc: { plays: 1 },
+          }
+        ),
+    ]);
   }
 }
 
