@@ -8,6 +8,7 @@ class MongoDatabase {
   #closing = false;
   static #token = Symbol("#3384u48fuhasi44dede#deded");
   static #instance = null;
+
   constructor({ uri, name, token }) {
     if (token !== MongoDatabase.#token) {
       throw new Error("Use MongoDatabase.getInstance() instead of new");
@@ -47,11 +48,34 @@ class MongoDatabase {
   }
 
   async connect() {
-    await mongoose.connect(this.#uri, {
-      dbName: this.#name,
-    });
-    this.#connected = true;
-    console.log("MongoDB is connected");
+    const isTransient = (err) =>
+      [
+        "MongoNetworkError",
+        "MongooseServerSelectionError",
+        "MongoServerSelectionError",
+      ].includes(err.name);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await mongoose.connect(this.#uri, {
+          dbName: this.#name,
+          serverSelectionTimeoutMS: 10000,
+        });
+        this.#connected = true;
+        console.log("MongoDB is connected");
+        return;
+      } catch (err) {
+        if (attempt >= db.maxAttempts || !isTransient(err)) {
+          throw err;
+        }
+        await mongoose.disconnect().catch(() => {});
+        const delay =
+          Math.random() * Math.min(db.capMs, db.baseMs * 2 ** attempt);
+        console.warn(
+          `MongoDB connect failed (${err.name}), attempt ${attempt}/${db.maxAttempts}, retrying in ${Math.round(delay)} ms`
+        );
+        await new Promise((r) => setTimeout(r, delay));
+      }
+    }
   }
 
   async disconnect() {

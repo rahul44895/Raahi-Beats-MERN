@@ -39,6 +39,9 @@ const config = Object.freeze({
     uri: process.env.MONGO_URI,
     // Was hardcoded inline in index.js's connect() call.
     name: "raahi-beats-mern",
+    maxAttempts: 5,
+    baseMs: 1000,
+    capMs: 30000,
   }),
 
   jwt: Object.freeze({
