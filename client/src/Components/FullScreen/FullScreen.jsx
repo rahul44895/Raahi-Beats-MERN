@@ -120,7 +120,7 @@ export default function FullScreen({ setFullScreenVisible }) {
                   ? currSong.artists.map((e, index) => {
                       return (
                         <Link
-                          to={`/artists/${e.shortenURL}`}
+                          to={`/artists/${e._id}`}
                           key={e._id}
                           onClick={() => setFullScreenVisible(false)}
                         >

@@ -25,23 +25,46 @@ const SongState = (props) => {
   const oldReleaseCache = useRef(null);
 
   const fetchSongs = useCallback(
-    async (songShortID) => {
-      if (!songShortID && allSongsCache.current) return allSongsCache.current;
-      const userToken = Cookies.get("token");
+    async (search) => {
+      if (!search && allSongsCache.current) return allSongsCache.current;
       try {
-        const url = songShortID
-          ? `${host}/songs?search=${songShortID}`
+        const url = search
+          ? `${host}/songs?${new URLSearchParams({ search })}`
           : `${host}/songs`;
         const response = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userToken: userToken ? userToken : null }),
+          method: "GET",
+          credentials: "include",
         });
 
         const data = await response.json();
         if (data.success) {
-          if (!songShortID) allSongsCache.current = data.songs;
+          if (!search) allSongsCache.current = data.songs;
           return data.songs;
+        } else {
+          showAlert(data.error);
+          return false;
+        }
+      } catch (error) {
+        showAlert("Error fetching the songs");
+        return false;
+      }
+    },
+    [host, showAlert]
+  );
+
+  const getSongById = useCallback(
+    async (id) => {
+      try {
+        const url = `${host}/songs/${id}`;
+
+        const response = await fetch(url, {
+          method: "GET",
+        });
+
+        const data = await response.json();
+
+        if (data.success) {
+          return data.song;
         } else {
           showAlert(data.error);
           return null;
@@ -163,6 +186,7 @@ const SongState = (props) => {
     <SongContext.Provider
       value={{
         fetchSongs,
+        getSongById,
         newReleaseFunc,
         oldReleaseFunc,
         songDetails,

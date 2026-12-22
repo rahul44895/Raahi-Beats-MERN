@@ -332,6 +332,17 @@ Items **advanced**: #28 (two of the `POST` reads), #38 (no code path creates an 
 - Verified: normal start against Atlas connects on attempt 1 and returns; a wrong password rejects immediately with `MongoServerError: bad auth`, no retries; an unreachable host (`10.255.255.1`) makes 5 attempts with growing random waits (0.4 s, 3.7 s, 6.4 s, 14.6 s) and rejects with the real `MongooseServerSelectionError` after 76 s.
 - Possible follow-ups (optional): "equal jitter" (`cap/2 + random(cap/2)`) to guarantee a minimum wait; the `connection.on("error")` handler also logs each failed attempt, so it could log only once connected.
 
+**2026-12-23 — Ids as public identifiers; `GET` for song and artist reads; artists service.** Rahul implemented this himself from review suggestions.
+
+- **Artists:** new `services/artists/artists.service.js`. `POST /artists` → `GET /artists` (`validateQuery`, `list()` aggregate: `$match` → score → `$sort { score: -1, name: 1, _id: -1 }` → page → `{ _id, name, avatar }`), always an array. New `GET /artists/:id` (400/404) replaces the "exactly one match returns an object with songs" branch and its N+1 `findById` loops.
+- **Songs:** `POST /songs` → `GET /songs`. New `GET /songs/:id` via `songsService.getSong` (`list({ limit: 1, filter: { _id } })`), registered after the fixed paths. `shortenURL` dropped from `list()`'s `$project`.
+- **Client:** routes `/song/:id` and `/artists/:artistID`; every song/artist link uses `_id`. New `SongState.getSongById` and `ArtistState.fetchArtistDetails`; `ParticularArtist` and `SongDetailsPage` use them. `fetchSongs` builds its URL with `URLSearchParams`. `fetchArtists` sends `limit` (default 50) as a query parameter.
+- **Share links:** `POST /utils/share-link` returns `song/<id>`, validates the id (400, including operator objects like `{ "$gt": "" }`) and uses `SongSchema.exists`. It no longer generates and saves a `shortenURL`.
+- Bugs caught in review on the way: `$match` on a string `_id` in `aggregate` (no casting, always empty); `aggregate` results returned as an array where the page expected an object (black page); artist-page songs missing `filePath` (play crashed in `AudioState`); a syntax error left in `songs.service.js` (server wouldn't boot); `GET /songs/:id` registered before `/newrelease`/`/oldsongs` (both returned 400); a missing `notFound` import; a `play()` that fetched every song before playing (reverted).
+- Verified against the database: `GET /songs` 50 of 93 with `hasMore`, `?limit=500` 93, search, `page=0` → 400, old `POST /songs` → 404; `GET /songs/:id` 200 with every field the page uses, 404, 400; `/newrelease` and `/oldsongs` 200; `GET /artists` 50 of 128, `?limit=500` 128, search; `GET /artists/:id` 200 with 16 full songs (one dangling id in the artist's `songs` is skipped by `$lookup`), 404, 400; share-link 200/404/400. Client build with `CI=true`: compiled, no warnings.
+
+Items **advanced**: #28, #38 (step 1 done). Still open: see #38's "Still open on the new detail endpoints", and frontend #20 ("All artists" shows 50 of 128).
+
 ### 4.1 Tier 0 — crash vectors & security (do these first)
 
 1. ~~**Lock down or delete the eight unauthenticated write endpoints in §3.**~~ **Closed (2026-12-22):** the last four now use `decodeToken, requireRole("admin")`; see the progress log.
@@ -422,7 +433,9 @@ Items **advanced**: #28 (two of the `POST` reads), #38 (no code path creates an 
 
 28. **Convert the mutating reads from `POST` to `GET`.** `POST /songs`, `POST /songs/get/newrelease`, `POST /songs/get/oldsongs`, `POST /songs/likedSongs`, `POST /artists/`, `POST /playlist/get/*` are all pure reads sent as `POST` — because they pass `userToken` in the _body_. The token is already in an httpOnly-able cookie; `decodeToken` (or the optional variant from §6/ISP) can read it from there, freeing these to be `GET`s that browsers, CDNs, and `ETag`/`Cache-Control` can actually cache (#30). Touches the frontend too, so it's a coordinated change.
 
-    **Advanced (2026-12-22):** `/songs/get/newrelease` and `/songs/get/oldsongs` are now `GET /songs/newrelease` and `GET /songs/oldsongs`, called with `credentials: "include"` so `optionalAuth` reads the cookie. Still `POST`: `/songs`, `/songs/likedSongs`, `/artists/`, `/playlist/get/*`.
+    **Advanced (2026-12-22):** `/songs/get/newrelease` and `/songs/get/oldsongs` are now `GET /songs/newrelease` and `GET /songs/oldsongs`, called with `credentials: "include"` so `optionalAuth` reads the cookie.
+
+    **Advanced (2026-12-23):** `POST /songs` → `GET /songs`, `POST /artists` → `GET /artists`, plus new `GET /songs/:id` and `GET /artists/:id`. Still `POST`: `/songs/likedSongs`, `/playlist/get/*`. Once those move, `optionalAuth`'s `req.body.userToken` fallback can be removed.
     Pairs naturally with #35: once `liked` flags leave the song responses, those responses are identical for every user and can be cached outright.
 
 29. ~~**Add a real health endpoint and fix the self-ping.**~~ **Closed (2026-12-21):** `GET /api/health` reports `readyState` as 200/503 (see the progress log). **Remaining, outside the code:** point an external uptime monitor (UptimeRobot, cron-job.org, Better Stack) at `https://raahi-beats-mern.onrender.com/api/health` every 5–10 minutes. That keeps the free tier awake and alerts on a 503. Original note: The `setInterval` keep-alive (`index.js:35`) hits `/`, which serves `index.html` — it proves nothing about Mongo or the app. Add `GET /api/health` that checks `mongoose.connection.readyState`, and move the keep-alive out of application code into an external cron/uptime monitor (already flagged in `CLAUDE.md` as a hosting hack baked into app code). Note it also currently pings the **hardcoded production URL from every environment**, including localhost.
@@ -483,6 +496,13 @@ Items **advanced**: #28 (two of the `POST` reads), #38 (no code path creates an 
     3. **Question whether short links are needed.** An id URL is already short enough to share (Spotify's share links are just that). The separate collection mainly pays off for click counts or links that can expire or be revoked, so it can come later and on top of id URLs.
     4. **Migration (the hard part).** `shortenURL` is used by the client routes (`/artists/:artistName/:artistID`, `song/:shortenURL`), the exact-match `shortenURL` term in `songsService`'s search filter, `UtilsRoute`'s `share-link`, and the `/artists` search. Links already shared use those codes, so keep them resolvable: either keep `shortenURL` as a read-only legacy lookup, or copy existing values into the short-link collection as legacy codes. Then switch the client to id URLs, then stop generating `shortenURL` and drop `required` from `ArtistSchema`.
     5. **Until then:** replace `shortid` (deprecated upstream) with one shared `Utils/slug.js` `makeSlug(name)` using `crypto.randomBytes(6).toString("base64url")` (not `nanoid`, which is ES-modules-only), used by `/songs/add`, its new-artist branch and `/artists/add` (`/update/songs/artists` was deleted 2026-12-22); then `npm uninstall shortid`.
+
+    **Progress (2026-12-23):** step 1 is done for songs and artists. Client routes are `/song/:id` and `/artists/:artistID`, all links use `_id`, `GET /songs/:id` and `GET /artists/:id` exist, and `/utils/share-link` returns `song/<id>`. Old `Name/code` links are deliberately not redirected (no other users). Step 2 (a short-link collection) is not needed for now. Still to do: stop writing `shortenURL` in `/songs/add` and `/artists/add`, drop it from the artist search filter and the schemas, then `npm uninstall shortid` (step 5 becomes moot).
+
+    **Still open on the new detail endpoints:**
+    - **No liked flags.** `GET /songs/:id` and `GET /artists/:id` have no `optionalAuth`, and the client's `getSongById` sends no `credentials: "include"`, so the hearts on the song and artist pages are always empty. Add `optionalAuth`, pass `req.optionalUser` to the service, and add `credentials`.
+    - **`artistsService.getArtist` returns whole song documents** (`comments`, `ratings`, `likes`, `__v`, …), in collection order, without liked flags. Replace its `$lookup` with `ArtistSchema.findById(id).lean()` + `songsService.list({ user, limit: 500, filter: { _id: { $in: ids } } })`, which gives the projected fields, narrowed artists, title order and `markLiked`.
+    - `validateQuery` lives in `validators/songs.validator.js` but is generic (page/limit/search) and now also used by artists; move it to a shared validator.
 
 ---
 

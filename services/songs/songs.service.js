@@ -63,7 +63,6 @@ class SongsService {
             duration: 1,
             filePath: 1,
             coverImage: 1,
-            shortenURL: 1,
             playCount: 1,
           },
         },
@@ -82,6 +81,17 @@ class SongsService {
 
     this.markLiked(songs, user);
     return { total, songs, hasMore: page * limit < total };
+  }
+  async getSong({ id }) {
+    const filter = {};
+    if (id) filter._id = new mongoose.Types.ObjectId(id);
+    const { songs } = await this.list({
+      limit: 1,
+      filter,
+    });
+    if (!songs.length) throw notFound("Song not found.");
+
+    return { song: songs[0] };
   }
 
   async popular({ user }) {

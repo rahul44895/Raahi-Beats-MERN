@@ -41,14 +41,18 @@ Originally drafted as a Claude Code plan-mode file; moved into the repo so progr
 
 ## Follow-ups required by backend API changes
 
-19. **Adapt the client to paginated `POST /api/songs`.** The backend now paginates this endpoint: query params `page` (default 1) and `limit` (default 50, max 500; non-positive-integer values get a 400), sorted by `title` then `_id`. The response is now `{ success, total, songs, hasMore }`, where `total` is the overall match count, not the page size. The client hasn't been updated, so until this is done:
+19. **Adapt the client to paginated `GET /api/songs`** (was `POST` until 2026-12-23). The backend now paginates this endpoint: query params `page` (default 1) and `limit` (default 50, max 500; non-positive-integer values get a 400), sorted by `title` then `_id`. The response is now `{ success, total, songs, hasMore }`, where `total` is the overall match count, not the page size. The client hasn't been updated, so until this is done:
     - **Home "All Songs" shows only the first 50 songs.** `AllSongs.jsx` calls `fetchSongs()` with no page, and `SongState.js`'s `allSongsCache` stores that first page as if it were the full list.
     - **Search results are capped at 50** (`SearchPage.jsx` → `fetchSongs(searchQuery)`), with no way to reach page 2.
-    - `SongDetailsPage.jsx` (`fetchSongs("name/id")` for the song, then `fetchSongs(album)` for the album list) is barely affected: the first is an exact match, and an album over 50 songs is unlikely.
+    - `SongDetailsPage.jsx` now loads the song with `getSongById` (`GET /songs/:id`) and only uses `fetchSongs(album)` for the album list; an album over 50 songs is unlikely.
 
     **Quick stopgap:** have `fetchSongs` request `?limit=500`, which restores the old fetch-everything behaviour with no UI work.
     **Proper fix:** add a `page` argument to `fetchSongs`, plus "Load more" or infinite scroll in `AllSongs` and `SearchPage`, driven by `hasMore`. Change `allSongsCache` to accumulate pages (or cache by page) instead of storing one list, and reset it on logout/login, because the response's `liked` flags depend on the user. `total` can drive an "N results" label on the search page.
-    **Also:** `AllSongs.jsx`'s "play all" (`addPlaylistToQueue(songList)`) will only queue the pages loaded so far. Decide whether that's intended or whether it should fetch the rest first. Separately (this bug predates pagination), `fetchSongs` doesn't `encodeURIComponent` the search term, so `&`, `#` or `?` in a search cuts the query short. If `fetchSongs` changes to return `{ songs, total, hasMore }`, update `SongDetailsPage.jsx`'s two calls to read `.songs`.
+    **Also:** `AllSongs.jsx`'s "play all" (`addPlaylistToQueue(songList)`) will only queue the pages loaded so far. Decide whether that's intended or whether it should fetch the rest first. ~~`fetchSongs` doesn't encode the search term~~ **Fixed 2026-12-23**: it builds the URL with `URLSearchParams`. If `fetchSongs` changes to return `{ songs, total, hasMore }`, update `SongDetailsPage.jsx`'s two calls to read `.songs`.
+
+20. **"All artists" shows only 50 of the 128 artists.** Added 2026-12-23. `POST /api/artists` became `GET /api/artists` (2026-12-23) with `page`/`limit` (it reuses `validateQuery`: default 50, max 500) and returns `{ success, total, artists, hasMore }`. Before, no `countOfArtists` meant no limit at all. `Artists.jsx` calls `fetchArtists({})` for the full list, and `ArtistState.fetchArtists` now defaults `countOfArtists` to 50, so the page silently drops the rest. Same shape of problem as #19.
+    **Quick stopgap:** pass `countOfArtists: 500` from `Artists.jsx`'s "all" call (enough for 128).
+    **Proper fix:** "Load more" or infinite scroll driven by `hasMore`, with `artistsCache` caching per page. Also build the request URL with `URLSearchParams` so a search term containing `&` or `#` isn't cut short.
 
 ## Explicitly low priority (mentioned for completeness, not worth a task on their own)
 

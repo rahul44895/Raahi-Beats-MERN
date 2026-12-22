@@ -18,21 +18,23 @@ const LAZY_IMAGE_WRAPPER_PROPS = { style: { transitionDelay: "0.5s" } };
 export default function SongDetailsPage() {
   const navbarHeight = useNavbarHeight();
 
-  const { fetchSongs } = useContext(SongContext);
+  const { fetchSongs, getSongById } = useContext(SongContext);
   const { play, playbtnAddToQueue, currSong } = useContext(AudioContext);
 
-  const { songName, songID } = useParams();
+  const { id } = useParams();
   const host = process.env.REACT_APP_HOST;
 
   const [song, setSong] = useState(null);
   const [songAlbum, setSongAlbum] = useState(null);
 
   const handleFetching = async () => {
-    if (songName && songID) {
-      const response = await fetchSongs(`${songName}/${songID}`);
-      setSong(response[0]);
-      if (response[0].album) {
-        const responseAlbum = await fetchSongs(response[0].album);
+    if (id) {
+      const response = await getSongById(id);
+
+      setSong(response);
+
+      if (response?.album && response?.album?.trim().length) {
+        const responseAlbum = await fetchSongs(response.album);
         setSongAlbum(responseAlbum);
       }
     }
@@ -41,7 +43,7 @@ export default function SongDetailsPage() {
   useEffect(() => {
     handleFetching();
     // eslint-disable-next-line
-  }, [songID]);
+  }, [id]);
 
   return (
     <>
@@ -72,7 +74,7 @@ export default function SongDetailsPage() {
                     song.artists.map((currArtist, currArtistIndex) => {
                       return (
                         <Link
-                          to={`/artists/${currArtist.shortenURL}`}
+                          to={`/artists/${currArtist._id}`}
                           key={currArtist._id}
                         >
                           {currArtist.name}
@@ -103,69 +105,6 @@ export default function SongDetailsPage() {
             {songAlbum && (
               <div>
                 <h1>More Like This</h1>
-                {/* <table className="artistPageTable">
-                  <tbody>
-                    {songAlbum.map((ele, index) => {
-                      return (
-                        <tr className="artistPageTableRow" key={ele._id}>
-                          <td
-                            className="artistPageTableCell"
-                            style={{ flex: 1 }}
-                          >
-                            {index + 1}.
-                          </td>
-                          <td className="artistPageSongDetails">
-                            <div
-                              className="artistPageSongCoverImageContainer"
-                              onClick={() => {
-                                if (!currSong || ele._id !== currSong._id) {
-                                  play(ele);
-                                  playbtnAddToQueue(ele);
-                                }
-                              }}
-                            >
-                              {currSong && ele._id === currSong._id ? (
-                                <>
-                                  <img
-                                    src={PlayingBarGif}
-                                    className="queue-playing-image"
-                                    alt="play button"
-                                  />
-                                </>
-                              ) : (
-                                <span className="artistPageSongCoverPlayIcon">
-                                  <IoIosPlayCircle />
-                                </span>
-                              )}
-                              <img
-                                src={`${host}/${ele.coverImage}`}
-                                className="artistPageSongCoverImage"
-                                alt={ele.title}
-                              />
-                            </div>
-                            <p>{ele.title}</p>
-                          </td>
-                          <td className="artistPageTableCell">
-                            {ele.artists &&
-                              ele.artists.map((currArtist, currArtistIndex) => {
-                                return (
-                                  <Link
-                                    to={`/artists/${currArtist.shortenURL}`}
-                                    key={currArtist._id}
-                                  >
-                                    {currArtist.name}
-                                    {currArtistIndex !== ele.artists.length - 1
-                                      ? ", "
-                                      : ""}
-                                  </Link>
-                                );
-                              })}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table> */}
                 <div className="artistPage-row-container">
                   {songAlbum.map((ele, index) => {
                     return (
@@ -203,7 +142,7 @@ export default function SongDetailsPage() {
                         </div>
                         <div className="artistPage-infoContainer">
                           <div className="artistPage-title">
-                            <Link to={`/song/${ele.shortenURL}`}>
+                            <Link to={`/song/${ele._id}`}>
                               <p>{ele.title}</p>
                             </Link>
                           </div>
@@ -212,7 +151,7 @@ export default function SongDetailsPage() {
                               ele.artists.map((currArtist, currArtistIndex) => {
                                 return (
                                   <Link
-                                    to={`/artists/${currArtist.shortenURL}`}
+                                    to={`/artists/${currArtist._id}`}
                                     key={currArtist._id}
                                   >
                                     {currArtist.name}

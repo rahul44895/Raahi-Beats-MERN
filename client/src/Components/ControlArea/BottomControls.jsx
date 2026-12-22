@@ -135,9 +135,7 @@ export default function BottomControls({
           />
         </div>
         <div className="controls-container">
-          <Link
-            to={!isMobile ? `/song/${currSong?.shortenURL}` : window.location}
-          >
+          <Link to={!isMobile ? `/song/${currSong?._id}` : window.location}>
             <div
               className="bottom-song-info-container"
               ref={bottomSongInfoContainer}

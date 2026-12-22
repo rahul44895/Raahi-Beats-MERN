@@ -17,24 +17,24 @@ const LAZY_IMAGE_WRAPPER_PROPS = { style: { transitionDelay: "0.5s" } };
 export default function ParticularArtist() {
   const navbarHeight = useNavbarHeight();
 
-  const { fetchArtists } = useContext(ArtistContext);
+  const { fetchArtistDetails } = useContext(ArtistContext);
   const { play, playbtnAddToQueue, addPlaylistToQueue, currSong } =
     useContext(AudioContext);
 
-  const { artistName, artistID } = useParams();
+  const { artistID } = useParams();
   const host = process.env.REACT_APP_HOST;
   const [artist, setArtist] = useState(null);
   useEffect(() => {
     const fetchArtist = async () => {
-      if (artistName && artistID) {
-        const response = await fetchArtists({
-          artistShortID: `${artistName}/${artistID}`,
+      if (artistID) {
+        const response = await fetchArtistDetails({
+          artistID,
         });
         setArtist(response);
       }
     };
     fetchArtist();
-  }, [artistName, artistID, fetchArtists]);
+  }, [artistID, fetchArtistDetails]);
 
   return (
     <div className="homeContainer">
@@ -107,7 +107,7 @@ export default function ParticularArtist() {
                   </div>
                   <div className="artistPage-infoContainer">
                     <div className="artistPage-title">
-                      <Link to={`/song/${ele.shortenURL}`}>
+                      <Link to={`/song/${ele._id}`}>
                         <p>{ele.title}</p>
                       </Link>
                     </div>
@@ -116,7 +116,7 @@ export default function ParticularArtist() {
                         ele.artists.map((currArtist, currArtistIndex) => {
                           return (
                             <Link
-                              to={`/artists/${currArtist.shortenURL}`}
+                              to={`/artists/${currArtist._id}`}
                               key={currArtist._id}
                             >
                               {currArtist.name}

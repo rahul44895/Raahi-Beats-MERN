@@ -158,7 +158,7 @@ function App() {
                             <Routes>
                               <Route exact path="/" element={<Home />} />
                               <Route
-                                path="/song/:songName/:songID"
+                                path="/song/:id"
                                 element={<SongDetailsPage />}
                               />
                               <Route
@@ -183,7 +183,7 @@ function App() {
                               />
                               <Route
                                 exact
-                                path="/artists/:artistName/:artistID"
+                                path="/artists/:artistID"
                                 element={<ParticularArtist />}
                               />
                               <Route

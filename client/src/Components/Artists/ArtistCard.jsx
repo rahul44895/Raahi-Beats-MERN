@@ -13,7 +13,7 @@ const LAZY_IMAGE_WRAPPER_PROPS = { style: { transitionDelay: "0.5s" } };
 // Was duplicated 4x (twice in Artists.jsx, twice in SearchPage.jsx) with byte-identical markup.
 function ArtistCard({ artist, host, noArtistImage }) {
   return (
-    <Link to={`/artists/${artist.shortenURL}`}>
+    <Link to={`/artists/${artist._id}`}>
       <div className="artist-card">
         <div className="artist-card-image-container">
           <LazyLoadImage

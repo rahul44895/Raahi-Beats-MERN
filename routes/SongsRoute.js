@@ -9,7 +9,7 @@ const SongsSchema = require("../models/SongSchema");
 const upload = require("../middlewares/multer");
 const ArtistSchema = require("../models/ArtistSchema");
 const asyncHandler = require("../middlewares/asyncHandler");
-const { badRequest } = require("../errors/AppError");
+const { badRequest, notFound } = require("../errors/AppError");
 const { escapeRegex } = require("../Utils/utilities");
 const {
   optionalAuth,
@@ -105,27 +105,6 @@ router.post(
   })
 );
 
-// POST route to fetch all songs
-
-router.post(
-  "/",
-  optionalAuth,
-  asyncHandler(async (req, res) => {
-    const params = validateQuery(req.query);
-    const user = req.optionalUser;
-
-    const result = await songsService.list({
-      user,
-      ...params,
-    });
-
-    return res.status(200).json({
-      success: true,
-      ...result,
-    });
-  })
-);
-
 // GET route to fetch new release songs
 router.get(
   "/newrelease",
@@ -196,6 +175,42 @@ router.post(
       message: "All liked songs are as follows.",
       data: result,
     });
+  })
+);
+
+// GET route to fetch all songs
+router.get(
+  "/",
+  optionalAuth,
+  asyncHandler(async (req, res) => {
+    const params = validateQuery(req.query);
+    const user = req.optionalUser;
+
+    const result = await songsService.list({
+      user,
+      ...params,
+    });
+
+    return res.status(200).json({
+      success: true,
+      ...result,
+    });
+  })
+);
+
+// GET details of a particular song
+router.get(
+  "/:id",
+  asyncHandler(async (req, res) => {
+    const params = req.params;
+
+    if (!mongoose.isValidObjectId(params.id)) {
+      throw badRequest("Song id must be a valid object id.");
+    }
+
+    const { song } = await songsService.getSong({ ...params });
+
+    res.status(200).json({ success: true, song });
   })
 );
 
