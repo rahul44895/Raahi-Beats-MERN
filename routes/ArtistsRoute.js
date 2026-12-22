@@ -20,11 +20,13 @@ router.post(
   asyncHandler(async (req, res) => {
     const title = req.body.title?.trim();
     const image = req.files?.artistImage?.[0];
+
     if (!image || !title) {
       throw badRequest("Artist name and image are required.");
     }
+    const nameMatch = `^${escapeRegex(title)}$`;
     let artist = await ArtistSchema.findOne({
-      name: { $regex: `^${escapeRegex(title)}$`, $options: "i" },
+      name: { $regex: nameMatch, $options: "i" },
     });
     if (artist) {
       throw conflict("Artist already exists.");
@@ -39,24 +41,23 @@ router.post(
       songs: [],
       shortenURL,
     });
-    let songs = await SongsSchema.find();
-    let tempSong = [];
-    for (const currSong of songs) {
-      let updated = false;
-      currSong.artists.forEach((currArtist) => {
-        if (currArtist.name.toLowerCase() === title.toLowerCase()) {
-          currArtist._id = artist._id;
-          updated = true;
-        }
-      });
-
-      if (updated) {
-        await currSong.save();
-        tempSong.push({ _id: currSong._id });
-      }
-    }
-    artist.songs = tempSong;
     await artist.save();
+
+    await SongsSchema.updateMany(
+      { "artists.name": { $regex: nameMatch, $options: "i" } },
+      { $set: { "artists.$[a]._id": artist._id } },
+      {
+        arrayFilters: [{ "a.name": { $regex: nameMatch, $options: "i" } }],
+      }
+    );
+
+    const songsByThisArtist = await SongsSchema.find(
+      { "artists.name": { $regex: nameMatch, $options: "i" } },
+      { _id: 1 }
+    ).lean();
+    artist.songs = songsByThisArtist.map((s) => ({ _id: s._id }));
+    await artist.save();
+
     res
       .status(201)
       .json({ success: true, message: "Artist saved successfully", artist });

@@ -56,15 +56,13 @@ const SongState = (props) => {
 
   let newReleaseFunc = useCallback(async () => {
     if (newReleaseCache.current) return newReleaseCache.current;
-    const userToken = Cookies.get("token");
     try {
-      let url = new URL(`${host}/songs/get/newrelease`);
+      let url = new URL(`${host}/songs/newrelease`);
       url = url.toString();
 
       const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userToken: userToken ? userToken : null }),
+        method: "GET",
+        credentials: "include",
       });
 
       const data = await response.json();
@@ -84,15 +82,13 @@ const SongState = (props) => {
 
   let oldReleaseFunc = useCallback(async () => {
     if (oldReleaseCache.current) return oldReleaseCache.current;
-    const userToken = Cookies.get("token");
     try {
-      let url = new URL(`${host}/songs/get/oldsongs`);
+      let url = new URL(`${host}/songs/oldsongs`);
       url = url.toString();
 
       const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userToken: userToken ? userToken : null }),
+        method: "GET",
+        credentials: "include",
       });
 
       const data = await response.json();

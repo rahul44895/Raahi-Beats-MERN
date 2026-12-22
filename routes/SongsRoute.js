@@ -1,6 +1,3 @@
-// Core Node.js modules
-const fs = require("fs");
-
 // Third-party modules
 const express = require("express");
 const shortid = require("shortid");
@@ -130,8 +127,8 @@ router.post(
 );
 
 // GET route to fetch new release songs
-router.post(
-  "/get/newrelease",
+router.get(
+  "/newrelease",
   optionalAuth,
   asyncHandler(async (req, res) => {
     const params = { limit: 10 };
@@ -151,8 +148,8 @@ router.post(
 );
 
 // GET route to fetch old songs
-router.post(
-  "/get/oldsongs",
+router.get(
+  "/oldsongs",
   optionalAuth,
   asyncHandler(async (req, res) => {
     const dateTwentyYearsAgo = new Date();
@@ -175,47 +172,6 @@ router.post(
   })
 );
 
-router.delete(
-  "/delete",
-  decodeToken,
-  requireRole("admin"),
-  asyncHandler(async (req, res) => {
-    const { _id } = req.body;
-    if (!_id) {
-      return res.status(400).json({
-        success: false,
-        message: "Please, provide the ID of the song to be deleted.",
-      });
-    }
-
-    let song = await SongsSchema.findByIdAndDelete(_id);
-
-    if (!song) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Song not found." });
-    }
-    const lastBackslashIndex = song.filePath.lastIndexOf("\\");
-    let songPath = song.filePath.slice(0, lastBackslashIndex);
-
-    if (fs.existsSync(songPath)) {
-      fs.rm(songPath, { recursive: true, force: true }, (err) => {
-        if (err) {
-          console.error(`Error removing directory: ${err.message}`);
-        } else {
-          console.log(`Directory ${songPath} successfully removed.`);
-        }
-      });
-    }
-
-    res.status(200).json({
-      success: true,
-      message: "Song deleted successfully",
-      deletedSong: song,
-    });
-  })
-);
-
 router.post(
   "/likedSongs",
   optionalAuth,
@@ -228,7 +184,7 @@ router.post(
 
     result.songs = songsLikedOverTheSite;
 
-    // SONGS LIKED BY PARTICULAR USER
+    // Songs liked by the logged-in user
     if (user) {
       const likedSongs = await songsService.likedByUser({
         user,
@@ -240,41 +196,6 @@ router.post(
       message: "All liked songs are as follows.",
       data: result,
     });
-  })
-);
-
-// update the artist IDs in all the songs
-router.put(
-  "/update/songs/artists",
-  decodeToken,
-  requireRole("admin"),
-  asyncHandler(async (req, res) => {
-    let songs = await SongsSchema.find();
-    let artistNotInDataBase = [];
-    for (const currSong of songs) {
-      currSong.artists = await Promise.all(
-        currSong.artists.map(async (currArtist) => {
-          const artist = await ArtistSchema.findOne({
-            name: currArtist.name.trim(),
-          });
-          if (!artist) {
-            artistNotInDataBase.push(currArtist.name.trim());
-            let newArtist = await ArtistSchema({
-              name: currArtist.name.trim(),
-              avatar: "undefined",
-              songs: [{ _id: currSong._id }],
-            });
-            await newArtist.save();
-            return { ...currArtist, _id: newArtist._id };
-          } else {
-            return { ...currArtist, _id: artist._id };
-          }
-        })
-      );
-      await currSong.save();
-    }
-
-    res.json({ total: artistNotInDataBase.length, artistNotInDataBase });
   })
 );
 
