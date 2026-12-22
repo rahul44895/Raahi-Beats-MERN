@@ -4,6 +4,7 @@ const fs = require("fs");
 // Third-party modules
 const express = require("express");
 const shortid = require("shortid");
+const mongoose = require("mongoose");
 
 // Application-specific modules
 const router = express.Router();
@@ -13,41 +14,36 @@ const ArtistSchema = require("../models/ArtistSchema");
 const asyncHandler = require("../middlewares/asyncHandler");
 const { badRequest } = require("../errors/AppError");
 const { escapeRegex } = require("../Utils/utilities");
-const { optionalAuth, decodeToken } = require("../middlewares/decodeToken");
+const {
+  optionalAuth,
+  decodeToken,
+  requireRole,
+} = require("../middlewares/decodeToken");
 const songsService = require("../services/songs/songs.service");
 const { validateQuery } = require("../validators/songs.validator");
-const mongoose = require("mongoose");
 
 // POST route to add a new song
 router.post(
   "/add",
+  decodeToken,
+  requireRole("admin"),
   upload.fields([
     { name: "coverImage", maxCount: 1 },
     { name: "filePath", maxCount: 1 },
   ]),
   asyncHandler(async (req, res) => {
-    const {
-      title,
-      album,
-      genre,
-      releaseDate,
-      playCount,
-      likes,
-      comments,
-      ratings,
-    } = req.body;
+    const { title, album, genre, releaseDate } = req.body;
 
+    const coverImage = req.files?.["coverImage"]?.[0]?.path ?? null;
     // Extract file paths
-    const coverImage = req.files["coverImage"]
-      ? req.files["coverImage"][0].path
-      : null;
-    const filePath = req.files["filePath"]
-      ? req.files["filePath"][0].path
-      : null;
+    const filePath = req.files?.["filePath"]?.[0]?.path ?? null;
+    if (!title?.trim()) throw badRequest("Title is required.");
+    if (!coverImage) throw badRequest("Cover image is required.");
+    if (!filePath) throw badRequest("An audio file is required.");
 
     let song = await SongsSchema.findOne({
       title: {
-        $regex: `^${escapeRegex(req.body.title.trim())}$`,
+        $regex: `^${escapeRegex(title.trim())}$`,
         $options: "i",
       },
     });
@@ -68,10 +64,10 @@ router.post(
       releaseDate: new Date(releaseDate),
       filePath,
       coverImage,
-      playCount: playCount || 0,
-      likes: likes || 0,
-      comments: comments || undefined,
-      ratings: ratings || undefined,
+      // playCount: playCount || 0,
+      // likes: likes || 0,
+      // comments: comments || undefined,
+      // ratings: ratings || undefined,
       shortenURL,
     });
 
@@ -181,6 +177,8 @@ router.post(
 
 router.delete(
   "/delete",
+  decodeToken,
+  requireRole("admin"),
   asyncHandler(async (req, res) => {
     const { _id } = req.body;
     if (!_id) {
@@ -248,6 +246,8 @@ router.post(
 // update the artist IDs in all the songs
 router.put(
   "/update/songs/artists",
+  decodeToken,
+  requireRole("admin"),
   asyncHandler(async (req, res) => {
     let songs = await SongsSchema.find();
     let artistNotInDataBase = [];

@@ -6,12 +6,15 @@ const mongoose = require("mongoose");
 const asyncHandler = require("../middlewares/asyncHandler");
 const { badRequest, conflict } = require("../errors/AppError");
 const { escapeRegex } = require("../Utils/utilities");
+const { requireRole, decodeToken } = require("../middlewares/decodeToken");
 
 const router = express.Router();
 
 //POST - Add Artists
 router.post(
   "/add",
+  decodeToken,
+  requireRole("admin"),
   upload.fields([{ name: "artistImage", maxCount: 1 }]),
   asyncHandler(async (req, res) => {
     const title = req.body.title?.trim();

@@ -26,5 +26,13 @@ const badRequest = (message) => new AppError(message, 400);
 const unauthorized = (message) => new AppError(message, 401);
 const notFound = (message) => new AppError(message, 404);
 const conflict = (message) => new AppError(message, 409);
+const forbidden = (message) => new AppError(message, 403);
 
-module.exports = { AppError, badRequest, unauthorized, notFound, conflict };
+module.exports = {
+  AppError,
+  badRequest,
+  unauthorized,
+  notFound,
+  conflict,
+  forbidden,
+};

@@ -21,7 +21,7 @@ const SongSchema = new mongoose.Schema({
   duration: { type: Number, default: 0 },
   releaseDate: { type: Date },
   filePath: { type: String, required: true },
-  coverImage: { type: String },
+  coverImage: { type: String, required: true },
   playCount: { type: Number, default: 0 },
   likes: { type: Number, default: 0 },
   comments: [
