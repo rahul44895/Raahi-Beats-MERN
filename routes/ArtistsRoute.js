@@ -7,6 +7,7 @@ const asyncHandler = require("../middlewares/asyncHandler");
 const { badRequest, conflict } = require("../errors/AppError");
 const { escapeRegex } = require("../Utils/utilities");
 const { requireRole, decodeToken } = require("../middlewares/decodeToken");
+const shortid = require("shortid");
 
 const router = express.Router();
 
@@ -28,10 +29,15 @@ router.post(
     if (artist) {
       throw conflict("Artist already exists.");
     }
+    const uniqueID = shortid.generate();
+    const shortenURL = `${title
+      .trim()
+      .replace(/[^a-zA-Z0-9]/g, "-")}/${uniqueID}`;
     artist = new ArtistSchema({
       name: title,
       avatar: image.path,
       songs: [],
+      shortenURL,
     });
     let songs = await SongsSchema.find();
     let tempSong = [];
